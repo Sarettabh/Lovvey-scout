@@ -1,0 +1,829 @@
+(() => {
+  'use strict';
+
+  const C = window.LovveyCore;
+  const DB_KEY = 'lovvey-scout-db-v1';
+  const DEFAULT_ROSTER = [
+    { number: 10, name: '', role: 'Libero', active: true },
+    { number: 13, name: '', role: 'Banda', active: true },
+    { number: 16, name: '', role: 'Palleggio', active: true },
+    { number: 17, name: '', role: 'Centrale', active: true },
+    { number: 26, name: '', role: 'Centrale', active: true },
+    { number: 47, name: '', role: 'Centrale', active: true },
+    { number: 53, name: '', role: 'Palleggio', active: true },
+    { number: 57, name: '', role: 'Opposto', active: true },
+    { number: 71, name: '', role: 'Banda', active: true },
+    { number: 72, name: '', role: 'Banda', active: true },
+    { number: 98, name: '', role: 'Libero', active: true }
+  ];
+
+  let db = loadDb();
+  let route = { name: 'home' };
+  let toastTimer = null;
+
+  const main = document.getElementById('main');
+  const modalRoot = document.getElementById('modalRoot');
+  const bottomNav = document.getElementById('bottomNav');
+  const homeBtn = document.getElementById('homeBtn');
+  const menuBtn = document.getElementById('menuBtn');
+  const importInput = document.getElementById('importInput');
+
+  homeBtn.addEventListener('click', () => navigate('home'));
+  menuBtn.addEventListener('click', openMenu);
+  bottomNav.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-view]');
+    if (button) navigate(button.dataset.view);
+  });
+  importInput.addEventListener('change', importBackup);
+
+  window.addEventListener('beforeunload', saveDb);
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    // Relative registration preserves the GitHub Pages project base path
+    // (for example /Lovvey-scout/) instead of resolving from the domain root.
+    const serviceWorkerUrl = new URL('./sw.js', document.baseURI);
+    navigator.serviceWorker.register(serviceWorkerUrl, { scope: './' }).catch(() => {});
+  }
+
+  render();
+
+  function loadDb() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(DB_KEY));
+      if (parsed && Array.isArray(parsed.matches) && Array.isArray(parsed.roster)) return parsed;
+    } catch (_) {}
+    return {
+      version: 1,
+      roster: C.deepClone(DEFAULT_ROSTER),
+      matches: [],
+      activeMatchId: null,
+      updatedAt: new Date().toISOString()
+    };
+  }
+
+  function saveDb() {
+    db.updatedAt = new Date().toISOString();
+    localStorage.setItem(DB_KEY, JSON.stringify(db));
+  }
+
+  function navigate(name, extra = {}) {
+    closeModal();
+    route = { name, ...extra };
+    render();
+    main.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function render() {
+    const match = activeMatch();
+    const matchRoutes = ['live', 'set-setup', 'stats', 'export'];
+    bottomNav.classList.toggle('hidden', !match || !matchRoutes.includes(route.name));
+    [...bottomNav.querySelectorAll('button')].forEach((button) => button.classList.toggle('active', button.dataset.view === route.name));
+
+    if (route.name === 'new-match') renderNewMatch();
+    else if (route.name === 'set-setup') renderSetSetup();
+    else if (route.name === 'live') renderLive();
+    else if (route.name === 'stats') renderStats();
+    else if (route.name === 'export') renderExport();
+    else renderHome();
+  }
+
+  function renderHome() {
+    const sorted = [...db.matches].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    main.innerHTML = `
+      <section class="hero">
+        <p class="eyebrow" style="color:var(--lime)">Rilevazione partita</p>
+        <h1>Ogni rally, senza perdere il gioco.</h1>
+        <p>Punteggio, rotazioni, cambi, libero e statistiche per 100 rally. I dati restano su questo dispositivo e si esportano in Excel.</p>
+        <div class="hero-actions">
+          <button class="btn btn-accent" id="newMatchBtn">＋ Nuova partita</button>
+          ${db.activeMatchId && activeMatch() ? '<button class="btn btn-soft" id="resumeBtn">Riprendi partita</button>' : ''}
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <div><p class="eyebrow">Archivio locale</p><h2>Partite</h2></div>
+          <button class="btn btn-small btn-ghost" id="rosterBtn">Rosa</button>
+        </div>
+        ${sorted.length ? `<div class="match-list">${sorted.map(matchCard).join('')}</div>` : `
+          <div class="empty"><strong>Nessuna partita ancora</strong>Crea la prima partita e prepara la formazione del set.</div>`}
+      </section>
+
+      <section class="section card card-pad">
+        <p class="eyebrow">Sicurezza dati</p>
+        <h3 style="margin:0 0 8px">Salvataggio automatico locale</h3>
+        <p class="muted small" style="margin:0 0 12px">L’app non richiede account. Esporta periodicamente una copia JSON per poter ripristinare l’archivio su un altro dispositivo.</p>
+        <div class="actions-row">
+          <button class="btn btn-soft" id="backupBtn">Esporta backup</button>
+          <button class="btn btn-ghost" id="restoreBtn">Importa backup</button>
+        </div>
+      </section>`;
+
+    document.getElementById('newMatchBtn').onclick = () => navigate('new-match');
+    const resume = document.getElementById('resumeBtn');
+    if (resume) resume.onclick = () => navigate(hasOpenSet(activeMatch()) ? 'live' : 'set-setup');
+    document.getElementById('rosterBtn').onclick = openRoster;
+    document.getElementById('backupBtn').onclick = exportBackup;
+    document.getElementById('restoreBtn').onclick = () => importInput.click();
+    main.querySelectorAll('[data-open-match]').forEach((button) => {
+      button.onclick = () => {
+        db.activeMatchId = button.dataset.openMatch;
+        saveDb();
+        navigate(hasOpenSet(activeMatch()) ? 'live' : activeMatch().status === 'Terminata' ? 'stats' : 'set-setup');
+      };
+    });
+  }
+
+  function matchCard(match) {
+    const summary = C.matchSummary(match);
+    const statusClass = match.status === 'Terminata' ? 'done' : match.status === 'In corso' ? 'live' : 'setup';
+    return `<article class="card match-card">
+      <div>
+        <span class="status ${statusClass}">${escapeHtml(match.status || 'Da giocare')}</span>
+        <h3>Lovvey – ${escapeHtml(match.opponent || 'Avversaria')}</h3>
+        <div class="match-meta"><span>${formatDate(match.date)}</span><span>${escapeHtml(match.venue || '')}</span><span>${summary.rallies} rally</span></div>
+      </div>
+      <div>
+        <div class="score-pill">${summary.setsLovvey}–${summary.setsOpponent}</div>
+        <button class="btn btn-small btn-ghost" style="margin-top:7px" data-open-match="${match.id}">Apri</button>
+      </div>
+    </article>`;
+  }
+
+  function renderNewMatch() {
+    main.innerHTML = `
+      <section class="section-head"><div><p class="eyebrow">Nuova partita</p><h2>Dati iniziali</h2></div></section>
+      <form id="matchForm" class="card card-pad form-grid two">
+        <label class="field wide">Avversaria<input name="opponent" required maxlength="80" placeholder="Nome squadra"></label>
+        <label class="field">Data<input name="date" type="date" required value="${todayLocal()}"></label>
+        <label class="field">Casa / trasferta<select name="venue"><option>Casa</option><option>Trasferta</option><option>Campo neutro</option></select></label>
+        <label class="field">Competizione<input name="competition" maxlength="80" placeholder="Campionato, torneo…"></label>
+        <label class="field">Numero partita<input name="matchNumber" maxlength="30" placeholder="Facoltativo"></label>
+        <label class="field wide">Note<input name="notes" maxlength="200" placeholder="Facoltative"></label>
+        <div class="wide actions-row">
+          <button type="button" class="btn btn-ghost" id="cancelNew">Annulla</button>
+          <button class="btn btn-primary">Crea e prepara il set 1</button>
+        </div>
+      </form>`;
+    document.getElementById('cancelNew').onclick = () => navigate('home');
+    document.getElementById('matchForm').onsubmit = (event) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const match = {
+        id: C.uid('match'),
+        opponent: clean(form.get('opponent')),
+        date: String(form.get('date') || ''),
+        venue: String(form.get('venue') || ''),
+        competition: clean(form.get('competition')),
+        matchNumber: clean(form.get('matchNumber')),
+        notes: clean(form.get('notes')),
+        status: 'Da giocare',
+        createdAt: new Date().toISOString(),
+        sets: []
+      };
+      db.matches.push(match);
+      db.activeMatchId = match.id;
+      saveDb();
+      navigate('set-setup');
+    };
+  }
+
+  function renderSetSetup() {
+    const match = activeMatch();
+    if (!match) return navigate('home');
+    const setNumber = (match.sets || []).length + 1;
+    if (setNumber > 5) return navigate('stats');
+    const roster = activeRoster();
+    const options = `<option value="">Seleziona</option>${roster.map(playerOption).join('')}`;
+    main.innerHTML = `
+      <section class="section-head">
+        <div><p class="eyebrow">${escapeHtml(match.opponent)}</p><h2>Formazione set ${setNumber}</h2></div>
+        <button class="btn btn-small btn-ghost" id="editRosterFromSet">Rosa</button>
+      </section>
+      <div class="notice">Inserisci le sei posizioni iniziali. Il libero è disponibile ma non viene contato in campo finché non registri il suo ingresso.</div>
+      <form id="setForm" class="card card-pad form-grid" style="margin-top:12px">
+        <div class="court" id="setupCourt">
+          ${['P4','P3','P2','P5','P6','P1'].map((pos) => `<label class="court-player" data-pos="${pos}"><em>${pos}</em><select name="${pos}" aria-label="Atleta in ${pos}" required>${options}</select></label>`).join('')}
+        </div>
+        <div class="form-grid two" style="margin-top:8px">
+          <label class="field">Libero disponibile<select name="libero"><option value="">Nessuno</option>${roster.filter((p) => p.role === 'Libero').map(playerOption).join('')}</select></label>
+          <label class="field">Primo servizio<select name="firstServe"><option>Lovvey</option><option>Avversaria</option></select></label>
+        </div>
+        <div class="actions-row">
+          <button type="button" class="btn btn-ghost" id="backToArchive">Archivio</button>
+          <button class="btn btn-primary">Inizia set ${setNumber}</button>
+        </div>
+      </form>`;
+
+    document.getElementById('editRosterFromSet').onclick = openRoster;
+    document.getElementById('backToArchive').onclick = () => navigate('home');
+    document.getElementById('setForm').onsubmit = (event) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const initial = {};
+      C.POSITION_KEYS.forEach((key) => { initial[key] = Number(form.get(key)); });
+      const liberoRaw = form.get('libero');
+      const liberoId = liberoRaw === '' ? null : Number(liberoRaw);
+      const validation = C.validateLineup(initial, liberoId);
+      if (!validation.ok) return toast(validation.message);
+      const set = {
+        id: C.uid('set'),
+        number: setNumber,
+        initial,
+        liberoId,
+        firstServe: String(form.get('firstServe')),
+        events: [],
+        closed: false,
+        startedAt: new Date().toISOString()
+      };
+      match.sets.push(set);
+      match.status = 'In corso';
+      saveDb();
+      navigate('live');
+    };
+  }
+
+  function renderLive() {
+    const match = activeMatch();
+    if (!match) return navigate('home');
+    const set = currentSet(match);
+    if (!set || set.closed) return navigate('set-setup');
+    const state = C.deriveSetState(set);
+    const opponent = match.opponent || 'Avversaria';
+    const lastRows = [...state.rallyRows].slice(-6).reverse();
+    const setPoint = C.canFinishSet(state.scoreLovvey, state.scoreOpponent, set.number);
+
+    main.innerHTML = `
+      <section class="scoreboard">
+        <div class="score-top"><span class="tag">SET ${set.number}</span><span class="small">Rally ${state.rallyCount + 1}</span></div>
+        <div class="score-main">
+          <div class="team-score"><strong>${state.scoreLovvey}</strong><span>Lovvey</span></div>
+          <div class="score-dash">–</div>
+          <div class="team-score"><strong>${state.scoreOpponent}</strong><span>${escapeHtml(opponent)}</span></div>
+        </div>
+        <div class="score-info">
+          <span class="info-chip serve">Servizio: ${state.server}</span>
+          <span class="info-chip">Rotazione ${state.rotation}</span>
+          ${setPoint ? '<span class="info-chip">Set terminabile</span>' : ''}
+        </div>
+      </section>
+
+      <section class="point-buttons" aria-label="Registra il vincitore del rally">
+        <button class="point-btn lovvey" id="pointLovvey"><span>＋</span>Punto Lovvey</button>
+        <button class="point-btn opponent" id="pointOpponent"><span>＋</span>Punto ${escapeHtml(shortName(opponent))}</button>
+      </section>
+
+      <section class="quick-actions">
+        <button id="subBtn"><span>⇄</span>Cambio / libero</button>
+        <button id="undoBtn" ${state.rallyCount ? '' : 'disabled'}><span>↶</span>Annulla rally</button>
+        <button id="editLastBtn" ${state.rallyCount ? '' : 'disabled'}><span>✎</span>Modifica rally</button>
+      </section>
+
+      <section class="court-wrap card card-pad">
+        <div class="section-head"><div><p class="eyebrow">In campo adesso</p><h3>Posizioni Lovvey</h3></div><span class="small muted">R${state.rotation}</span></div>
+        ${courtHtml(state.positions)}
+      </section>
+
+      <section class="section card card-pad">
+        <div class="section-head"><div><p class="eyebrow">Cronologia</p><h3>Ultimi rally</h3></div><button class="btn btn-small btn-ghost" id="finishSetBtn">Chiudi set</button></div>
+        ${lastRows.length ? `<div class="timeline">${lastRows.map(timelineRow).join('')}</div>` : '<div class="empty"><strong>Pronta per il primo rally</strong>Premi il pulsante della squadra che conquista il punto.</div>'}
+      </section>`;
+
+    document.getElementById('pointLovvey').onclick = () => openRallyModal('Lovvey');
+    document.getElementById('pointOpponent').onclick = () => openRallyModal('Avversaria');
+    document.getElementById('subBtn').onclick = openSubstitutionModal;
+    document.getElementById('undoBtn').onclick = undoLastRally;
+    document.getElementById('editLastBtn').onclick = editLastRally;
+    document.getElementById('finishSetBtn').onclick = finishSet;
+  }
+
+  function courtHtml(positions) {
+    return `<div class="court">${['P4','P3','P2','P5','P6','P1'].map((pos) => {
+      const player = playerByNumber(positions[pos]);
+      return `<div class="court-player" data-pos="${pos}"><em>${pos}</em><strong>#${positions[pos] ?? '—'}</strong><small>${escapeHtml(player?.name || player?.role || '')}</small></div>`;
+    }).join('')}</div>`;
+  }
+
+  function timelineRow(row) {
+    const player = row.athleteId == null ? null : playerByNumber(row.athleteId);
+    const detail = `${row.code ? `${row.code}${player ? ` · #${player.number}` : ''}` : 'nessun dettaglio'}${row.lovveySideOut ? ' · rotazione' : ''}`;
+    return `<div class="timeline-row"><div class="timeline-rally">R${row.rallyNo}</div><div class="timeline-detail"><strong>${row.winner}</strong><br>${escapeHtml(detail)}</div><div class="timeline-score">${row.scoreLovvey}–${row.scoreOpponent}</div></div>`;
+  }
+
+  function openRallyModal(winner, existing = null, editOnCourt = null, saveTarget = null) {
+    const match = activeMatch();
+    const set = currentSet(match);
+    const state = C.deriveSetState(set);
+    // When editing, use the six athletes who actually played that rally,
+    // not the post-rally positions shown by the current graphic.
+    const onCourt = editOnCourt || Object.values(state.positions).map(Number);
+    let selectedCode = existing?.code || '';
+    let selectedAthlete = existing?.athleteId == null ? null : Number(existing.athleteId);
+    const allowedCodes = winner === 'Lovvey' ? C.POINT_CODES : C.ERROR_CODES;
+
+    openModal(`Dettaglio punto ${winner}`, `
+      <p class="muted small" style="margin-top:0">Il dettaglio è facoltativo. Se non è chiaro, salva solo il vincitore del rally.</p>
+      <div class="choice-grid" id="codeChoices">
+        <button class="choice ${selectedCode === '' ? 'selected' : ''}" data-code="" type="button">Solo punto<small>Nessuna attribuzione</small></button>
+        ${allowedCodes.map((code) => `<button class="choice ${selectedCode === code ? 'selected' : ''}" data-code="${code}" type="button">${code}<small>${C.CODE_LABELS[code]}</small></button>`).join('')}
+      </div>
+      <div id="athleteSection" class="${selectedCode ? '' : 'hidden'}">
+        <p class="eyebrow" style="margin-top:16px">Chi?</p>
+        <div class="player-grid">
+          ${onCourt.map((number) => playerChoiceHtml(number, selectedAthlete)).join('')}
+        </div>
+      </div>
+      <div class="modal-actions"><button class="btn btn-ghost" data-close>Annulla</button><button class="btn btn-primary" id="saveRally">Registra rally</button></div>`);
+
+    const sync = () => {
+      modalRoot.querySelectorAll('[data-code]').forEach((el) => el.classList.toggle('selected', el.dataset.code === selectedCode));
+      modalRoot.querySelector('#athleteSection').classList.toggle('hidden', !selectedCode);
+      modalRoot.querySelectorAll('[data-athlete]').forEach((el) => el.classList.toggle('selected', Number(el.dataset.athlete) === selectedAthlete));
+      modalRoot.querySelector('#saveRally').disabled = !!selectedCode && selectedAthlete == null;
+    };
+    modalRoot.querySelectorAll('[data-code]').forEach((button) => button.onclick = () => {
+      selectedCode = button.dataset.code;
+      if (!selectedCode) selectedAthlete = null;
+      sync();
+    });
+    modalRoot.querySelectorAll('[data-athlete]').forEach((button) => button.onclick = () => {
+      selectedAthlete = Number(button.dataset.athlete);
+      sync();
+    });
+    modalRoot.querySelector('#saveRally').onclick = () => {
+      if (selectedCode && selectedAthlete == null) return toast('Seleziona l’atleta.');
+      if (existing) {
+        const target = saveTarget || existing;
+        target.winner = winner;
+        target.code = selectedCode;
+        target.athleteId = selectedAthlete;
+        target.editedAt = new Date().toISOString();
+      } else {
+        set.events.push({
+          id: C.uid('rally'), seq: nextSeq(set), type: 'rally', winner,
+          code: selectedCode, athleteId: selectedAthlete, createdAt: new Date().toISOString()
+        });
+      }
+      saveDb();
+      closeModal();
+      render();
+      toast(existing ? 'Ultimo rally aggiornato.' : 'Rally registrato.');
+    };
+    sync();
+  }
+
+  function playerChoiceHtml(number, selected) {
+    const player = playerByNumber(number) || { number, name: '', role: '' };
+    return `<button class="player-choice ${Number(selected) === Number(number) ? 'selected' : ''}" data-athlete="${number}" type="button"><strong>#${number}</strong><small>${escapeHtml(player.name || player.role || '')}</small></button>`;
+  }
+
+  function editLastRally() {
+    const set = currentSet(activeMatch());
+    const rallies = set.events.filter((event) => event.type === 'rally');
+    const rally = rallies[rallies.length - 1];
+    if (!rally) return;
+    const derived = C.deriveSetState(set);
+    const lastRow = derived.rallyRows[derived.rallyRows.length - 1];
+    openModal('Modifica ultimo rally', `
+      <p class="muted small">Scegli chi ha realmente vinto il rally. Nel passaggio successivo potrai correggere codice e atleta.</p>
+      <div class="choice-grid">
+        <button class="choice ${rally.winner === 'Lovvey' ? 'selected' : ''}" data-edit-winner="Lovvey">Lovvey</button>
+        <button class="choice ${rally.winner === 'Avversaria' ? 'selected' : ''}" data-edit-winner="Avversaria">Avversaria</button>
+      </div>`);
+    modalRoot.querySelectorAll('[data-edit-winner]').forEach((button) => button.onclick = () => {
+      const newWinner = button.dataset.editWinner;
+      const compatible = newWinner === 'Lovvey' ? C.POINT_CODES.includes(rally.code) : C.ERROR_CODES.includes(rally.code);
+      const draft = {
+        ...rally,
+        winner: newWinner,
+        code: compatible ? rally.code : '',
+        athleteId: compatible ? rally.athleteId : null
+      };
+      closeModal();
+      openRallyModal(newWinner, draft, lastRow.onCourt, rally);
+    });
+  }
+
+  function undoLastRally() {
+    const set = currentSet(activeMatch());
+    const index = findLastIndex(set.events, (event) => event.type === 'rally');
+    if (index < 0) return;
+    const derived = C.deriveSetState(set);
+    const row = derived.rallyRows[derived.rallyRows.length - 1];
+    if (!confirm(`Annullare il rally ${row.rallyNo} (${row.scoreLovvey}-${row.scoreOpponent})? I cambi registrati restano invariati.`)) return;
+    set.events.splice(index, 1);
+    saveDb();
+    render();
+    toast('Ultimo rally annullato.');
+  }
+
+  function openSubstitutionModal() {
+    const match = activeMatch();
+    const set = currentSet(match);
+    const state = C.deriveSetState(set);
+    const onCourt = Object.values(state.positions).map(Number);
+    const bench = activeRoster().filter((player) => !onCourt.includes(Number(player.number)));
+    if (!bench.length) return toast('Non ci sono atlete disponibili fuori campo.');
+    openModal('Cambio / sostituzione libero', `
+      <form id="subForm" class="form-grid">
+        <label class="field">Esce<select name="exits" required><option value="">Seleziona</option>${onCourt.map((n) => `<option value="${n}">#${n} · ${escapeHtml(playerByNumber(n)?.role || '')}</option>`).join('')}</select></label>
+        <label class="field">Entra<select name="enters" required><option value="">Seleziona</option>${bench.map(playerOption).join('')}</select></label>
+        <label class="field">Tipo<select name="changeType"><option>Libero</option><option>Cambio</option><option>Infortunio</option></select></label>
+        <div class="notice">Il cambio viene applicato prima del rally ${state.rallyCount + 1} sul punteggio ${state.scoreLovvey}-${state.scoreOpponent}.</div>
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Annulla</button><button class="btn btn-primary">Conferma cambio</button></div>
+      </form>`);
+    modalRoot.querySelector('#subForm').onsubmit = (event) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const exits = Number(form.get('exits'));
+      const enters = Number(form.get('enters'));
+      if (!onCourt.includes(exits) || onCourt.includes(enters) || exits === enters) return toast('Controlla le atlete in entrata e in uscita.');
+      const slot = C.POSITION_KEYS.find((key) => Number(state.positions[key]) === exits);
+      set.events.push({
+        id: C.uid('sub'), seq: nextSeq(set), type: 'substitution',
+        exits, enters, slot, changeType: String(form.get('changeType')), createdAt: new Date().toISOString()
+      });
+      saveDb();
+      closeModal();
+      render();
+      toast('Cambio registrato.');
+    };
+  }
+
+  function finishSet() {
+    const match = activeMatch();
+    const set = currentSet(match);
+    const state = C.deriveSetState(set);
+    if (!state.rallyCount) return toast('Registra almeno un rally prima di chiudere il set.');
+    const regular = C.canFinishSet(state.scoreLovvey, state.scoreOpponent, set.number);
+    const message = regular
+      ? `Chiudere il set ${set.number} sul ${state.scoreLovvey}-${state.scoreOpponent}?`
+      : `Il punteggio ${state.scoreLovvey}-${state.scoreOpponent} non rispetta ancora la chiusura con 2 punti di scarto. Chiudere comunque?`;
+    if (!confirm(message)) return;
+    set.closed = true;
+    set.endedAt = new Date().toISOString();
+    const summary = C.matchSummary(match);
+    const wonMatch = summary.setsLovvey >= 3 || summary.setsOpponent >= 3 || match.sets.length >= 5;
+    if (wonMatch) match.status = 'Terminata';
+    saveDb();
+    navigate(wonMatch ? 'stats' : 'set-setup');
+  }
+
+  function renderStats() {
+    const match = activeMatch();
+    if (!match) return navigate('home');
+    const summary = C.matchSummary(match);
+    const playerStats = C.computePlayerStats(match, db.roster);
+    const roleStats = C.computeRoleStats(playerStats.filter((row) => row.ralliesPlayed || row.points || row.errors));
+    main.innerHTML = `
+      <section class="section-head"><div><p class="eyebrow">${escapeHtml(match.opponent)}</p><h2>Statistiche</h2></div><span class="score-pill">${summary.setsLovvey}–${summary.setsOpponent}</span></section>
+      <div class="stat-cards">
+        <div class="stat-card"><strong>${summary.rallies}</strong><span>Rally giocati</span></div>
+        <div class="stat-card"><strong>${summary.pointsLovvey}</strong><span>Punti Lovvey</span></div>
+        <div class="stat-card"><strong>${summary.pointsOpponent}</strong><span>Punti avversaria</span></div>
+      </div>
+
+      <section class="section">
+        <div class="section-head"><div><p class="eyebrow">Atlete</p><h3>Produzione su rally reali</h3></div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>#</th><th>Ruolo</th><th>Rally</th><th>Punti</th><th>Errori</th><th>P/100</th><th>E/100</th><th>Saldo/100</th></tr></thead>
+          <tbody>${playerStats.filter((p) => p.ralliesPlayed || p.points || p.errors).map((p) => `<tr><td>#${p.number}</td><td>${escapeHtml(p.role)}</td><td>${p.ralliesPlayed}</td><td>${p.points}</td><td>${p.errors}</td><td>${fmt(p.pointsPer100)}</td><td>${fmt(p.errorsPer100)}</td><td class="${p.balancePer100 >= 0 ? 'positive' : 'negative'}">${fmt(p.balancePer100)}</td></tr>`).join('') || '<tr><td colspan="8">Nessun rally registrato</td></tr>'}</tbody>
+        </table></div>
+      </section>
+
+      <section class="section">
+        <div class="section-head"><div><p class="eyebrow">Ruoli</p><h3>Confronto aggregato</h3></div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Ruolo</th><th>Atlete</th><th>Rally</th><th>Punti</th><th>Errori</th><th>P/100</th><th>E/100</th><th>Saldo/100</th></tr></thead>
+          <tbody>${roleStats.map((r) => `<tr><td>${escapeHtml(r.role)}</td><td>${r.athletes}</td><td>${r.ralliesPlayed}</td><td>${r.points}</td><td>${r.errors}</td><td>${fmt(r.pointsPer100)}</td><td>${fmt(r.errorsPer100)}</td><td class="${r.balancePer100 >= 0 ? 'positive' : 'negative'}">${fmt(r.balancePer100)}</td></tr>`).join('') || '<tr><td colspan="8">Nessun dato</td></tr>'}</tbody>
+        </table></div>
+      </section>
+
+      <section class="section card card-pad">
+        <p class="eyebrow">Dettaglio codici</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>#</th>${C.ALL_CODES.map((code) => `<th>${code}</th>`).join('')}</tr></thead>
+          <tbody>${playerStats.filter((p) => p.ralliesPlayed || p.points || p.errors).map((p) => `<tr><td>#${p.number}</td>${C.ALL_CODES.map((code) => `<td>${p[code]}</td>`).join('')}</tr>`).join('')}</tbody>
+        </table></div>
+      </section>`;
+  }
+
+  function renderExport() {
+    const match = activeMatch();
+    if (!match) return navigate('home');
+    const summary = C.matchSummary(match);
+    main.innerHTML = `
+      <section class="section-head"><div><p class="eyebrow">Archivio</p><h2>Esporta partita</h2></div></section>
+      <section class="card card-pad">
+        <h3 style="margin-top:0">Lovvey – ${escapeHtml(match.opponent)}</h3>
+        <p class="muted small">${formatDate(match.date)} · ${summary.setsLovvey}-${summary.setsOpponent} · ${summary.rallies} rally</p>
+        <div class="notice">Il file Excel include partita, set e formazioni, rally, cambi/libero, statistiche atlete, statistiche per ruolo, rosa e legenda.</div>
+        <div class="actions-row" style="margin-top:14px">
+          <button class="btn btn-accent" id="excelBtn">Scarica Excel</button>
+          <button class="btn btn-soft" id="matchJsonBtn">Esporta partita JSON</button>
+        </div>
+      </section>
+      <section class="section card card-pad">
+        <p class="eyebrow">Gestione partita</p>
+        <div class="actions-row">
+          ${match.status !== 'Terminata' ? '<button class="btn btn-ghost" id="returnLiveBtn">Torna alla partita</button>' : ''}
+          <button class="btn btn-danger" id="deleteMatchBtn">Elimina partita</button>
+        </div>
+      </section>`;
+    document.getElementById('excelBtn').onclick = () => exportExcel(match);
+    document.getElementById('matchJsonBtn').onclick = () => downloadJson({ version: 1, roster: db.roster, match }, fileStem(match) + '.json');
+    const returnLive = document.getElementById('returnLiveBtn');
+    if (returnLive) returnLive.onclick = () => navigate(hasOpenSet(match) ? 'live' : 'set-setup');
+    document.getElementById('deleteMatchBtn').onclick = () => {
+      if (!confirm(`Eliminare definitivamente la partita contro ${match.opponent}? Prima conviene esportare il backup.`)) return;
+      db.matches = db.matches.filter((item) => item.id !== match.id);
+      db.activeMatchId = null;
+      saveDb();
+      navigate('home');
+    };
+  }
+
+  function exportExcel(match) {
+    if (!window.XLSX) return toast('Modulo Excel non disponibile. Ricarica l’app.');
+    const summary = C.matchSummary(match);
+    const players = C.computePlayerStats(match, db.roster);
+    const roles = C.computeRoleStats(players.filter((p) => p.ralliesPlayed || p.points || p.errors));
+    const workbook = XLSX.utils.book_new();
+
+    const matchRows = [{
+      ID: match.id, Data: match.date, Avversaria: match.opponent, Sede: match.venue,
+      Competizione: match.competition, NumeroPartita: match.matchNumber, Stato: match.status,
+      SetLovvey: summary.setsLovvey, SetAvversaria: summary.setsOpponent,
+      PuntiLovvey: summary.pointsLovvey, PuntiAvversaria: summary.pointsOpponent,
+      RallyTotali: summary.rallies, Note: match.notes || ''
+    }];
+    appendSheet(workbook, matchRows, 'Partita', [14, 12, 24, 14, 22, 16, 14, 12, 14, 14, 16, 12, 28]);
+
+    const setRows = (match.sets || []).map((set) => {
+      const state = C.deriveSetState(set);
+      return {
+        Set: set.number, P1: set.initial.P1, P2: set.initial.P2, P3: set.initial.P3,
+        P4: set.initial.P4, P5: set.initial.P5, P6: set.initial.P6,
+        Libero: set.liberoId ?? '', PrimoServizio: set.firstServe,
+        PuntiLovvey: state.scoreLovvey, PuntiAvversaria: state.scoreOpponent,
+        Rally: state.rallyCount, Chiuso: set.closed ? 'Sì' : 'No'
+      };
+    });
+    appendSheet(workbook, setRows, 'Set_Formazioni');
+
+    const rallyRows = [];
+    const changeRows = [];
+    (match.sets || []).forEach((set) => {
+      const state = C.deriveSetState(set);
+      state.rallyRows.forEach((row) => {
+        const out = {
+          Set: set.number, Rally: row.rallyNo, PuntiLovvey: row.scoreLovvey, PuntiAvversaria: row.scoreOpponent,
+          Vincitore: row.winner, Codice: row.code || '', Atleta: row.athleteId ?? '',
+          Descrizione: row.code ? C.CODE_LABELS[row.code] : '', RotazionePrima: row.rotationBefore,
+          RotazioneDopo: row.rotationAfter, ServizioPrima: row.serverBefore, ServizioDopo: row.serverAfter,
+          RotazioneEseguita: row.lovveySideOut ? 'Sì' : 'No'
+        };
+        C.POSITION_KEYS.forEach((key, index) => { out[`InCampo${index + 1}`] = row.onCourt[index] ?? ''; });
+        rallyRows.push(out);
+      });
+      state.substitutionRows.forEach((row) => changeRows.push({
+        Set: set.number, PrimaDelRally: row.beforeRally, PuntiLovvey: row.scoreLovvey,
+        PuntiAvversaria: row.scoreOpponent, Esce: row.exits, Entra: row.enters,
+        Tipo: row.changeType, Posizione: row.slot || ''
+      }));
+    });
+    appendSheet(workbook, rallyRows, 'Rally');
+    appendSheet(workbook, changeRows, 'Cambi_Libero');
+
+    const playerRows = players.map((p) => ({
+      Numero: p.number, Nome: p.name, Ruolo: p.role, RallyGiocati: p.ralliesPlayed,
+      AP: p.AP, BP: p.BP, MP: p.MP, EA: p.EA, EB: p.EB, ED: p.ED, EM: p.EM, EP: p.EP, ER: p.ER, I: p.I,
+      Punti: p.points, Errori: p.errors, PuntiOgni100Rally: p.pointsPer100,
+      ErroriOgni100Rally: p.errorsPer100, SaldoOgni100Rally: p.balancePer100
+    }));
+    appendSheet(workbook, playerRows, 'Statistiche_Atlete');
+
+    const roleRows = roles.map((r) => ({
+      Ruolo: r.role, Atlete: r.athletes, RallyGiocati: r.ralliesPlayed,
+      AP: r.AP, BP: r.BP, MP: r.MP, EA: r.EA, EB: r.EB, ED: r.ED, EM: r.EM, EP: r.EP, ER: r.ER, I: r.I,
+      Punti: r.points, Errori: r.errors, PuntiOgni100Rally: r.pointsPer100,
+      ErroriOgni100Rally: r.errorsPer100, SaldoOgni100Rally: r.balancePer100
+    }));
+    appendSheet(workbook, roleRows, 'Statistiche_Ruoli');
+    appendSheet(workbook, db.roster.map((p) => ({ Numero: p.number, Nome: p.name, Ruolo: p.role, Attiva: p.active ? 'Sì' : 'No' })), 'Rosa');
+    appendSheet(workbook, C.ALL_CODES.map((code) => ({ Codice: code, Significato: C.CODE_LABELS[code], Categoria: C.POINT_CODES.includes(code) ? 'Punto Lovvey' : 'Errore Lovvey' })), 'Legenda');
+
+    workbook.Props = { Title: `Lovvey - ${match.opponent}`, Subject: 'Rilevazione rally e statistiche', Author: 'Lovvey Scout', CreatedDate: new Date() };
+    XLSX.writeFile(workbook, fileStem(match) + '.xlsx', { compression: true });
+    toast('File Excel creato.');
+  }
+
+  function appendSheet(workbook, rows, name, widths = null) {
+    const safeRows = rows.length ? rows : [{ Nota: 'Nessun dato registrato' }];
+    const sheet = XLSX.utils.json_to_sheet(safeRows);
+    sheet['!autofilter'] = { ref: sheet['!ref'] };
+    const headers = Object.keys(safeRows[0]);
+    sheet['!cols'] = widths ? widths.map((wch) => ({ wch })) : headers.map((header) => ({ wch: Math.max(11, Math.min(28, header.length + 3)) }));
+    sheet['!freeze'] = { xSplit: 0, ySplit: 1 };
+    XLSX.utils.book_append_sheet(workbook, sheet, name);
+  }
+
+  function openRoster() {
+    let draft = C.deepClone(db.roster).sort((a, b) => Number(a.number) - Number(b.number));
+    const body = () => `
+      <p class="muted small" style="margin-top:0">I numeri devono essere univoci. Puoi completare i nomi, cambiare ruolo o aggiungere atlete.</p>
+      <form id="rosterForm">
+        <div id="rosterRows">${draft.map(rosterRowHtml).join('')}</div>
+        <button class="btn btn-soft btn-block" id="addPlayer" type="button" style="margin-top:10px">＋ Aggiungi atleta</button>
+        <div class="modal-actions"><button class="btn btn-ghost" type="button" data-close>Annulla</button><button class="btn btn-primary">Salva rosa</button></div>
+      </form>`;
+    openModal('Rosa Lovvey', body());
+
+    const bindRows = () => {
+      modalRoot.querySelectorAll('.remove-player').forEach((button) => button.onclick = () => {
+        draft.splice(Number(button.dataset.index), 1);
+        modalRoot.querySelector('#rosterRows').innerHTML = draft.map(rosterRowHtml).join('');
+        bindRows();
+      });
+    };
+    bindRows();
+    modalRoot.querySelector('#addPlayer').onclick = () => {
+      draft.push({ number: '', name: '', role: 'Altro', active: true });
+      modalRoot.querySelector('#rosterRows').innerHTML = draft.map(rosterRowHtml).join('');
+      bindRows();
+      modalRoot.querySelector('#rosterRows .roster-row:last-child input').focus();
+    };
+    modalRoot.querySelector('#rosterForm').onsubmit = (event) => {
+      event.preventDefault();
+      const rows = [...modalRoot.querySelectorAll('.roster-row')].map((row) => ({
+        number: Number(row.querySelector('[name=number]').value),
+        name: clean(row.querySelector('[name=name]').value),
+        role: row.querySelector('[name=role]').value,
+        active: row.querySelector('[name=active]').checked
+      }));
+      if (rows.some((p) => !Number.isInteger(p.number) || p.number < 0 || p.number > 999)) return toast('Controlla i numeri di maglia.');
+      if (new Set(rows.map((p) => p.number)).size !== rows.length) return toast('Ci sono numeri di maglia duplicati.');
+      db.roster = rows.sort((a, b) => a.number - b.number);
+      saveDb();
+      closeModal();
+      render();
+      toast('Rosa salvata.');
+    };
+  }
+
+  function rosterRowHtml(player, index) {
+    return `<div class="roster-row">
+      <label class="field">#<input name="number" type="number" min="0" max="999" required value="${escapeAttr(player.number)}"></label>
+      <label class="field">Nome<input name="name" maxlength="60" value="${escapeAttr(player.name || '')}" placeholder="Facoltativo"></label>
+      <label class="field role-cell">Ruolo<select name="role">${['Banda','Centrale','Opposto','Palleggio','Libero','Altro'].map((r) => `<option ${player.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select><span class="small"><input name="active" type="checkbox" style="width:auto;min-height:auto" ${player.active !== false ? 'checked' : ''}> Attiva</span></label>
+      <button class="remove-player" type="button" data-index="${index}" aria-label="Rimuovi atleta">×</button>
+    </div>`;
+  }
+
+  function openMenu() {
+    openModal('Menu', `
+      <div class="grid">
+        <button class="btn btn-soft btn-block" id="menuRoster">Gestisci rosa</button>
+        <button class="btn btn-ghost btn-block" id="menuBackup">Esporta backup completo</button>
+        <button class="btn btn-ghost btn-block" id="menuRestore">Importa backup</button>
+        <button class="btn btn-ghost btn-block" id="menuHelp">Guida rapida</button>
+      </div>`);
+    modalRoot.querySelector('#menuRoster').onclick = () => { closeModal(); openRoster(); };
+    modalRoot.querySelector('#menuBackup').onclick = () => { exportBackup(); closeModal(); };
+    modalRoot.querySelector('#menuRestore').onclick = () => { closeModal(); importInput.click(); };
+    modalRoot.querySelector('#menuHelp').onclick = openHelp;
+  }
+
+  function openHelp() {
+    openModal('Guida rapida', `
+      <div class="small">
+        <p><strong>1. Prima del set</strong><br>Seleziona P1-P6, il libero disponibile e chi serve per primo.</p>
+        <p><strong>2. Dopo ogni rally</strong><br>Premi “Punto Lovvey” o “Punto avversaria”. Se il dettaglio è chiaro, scegli codice e atleta; altrimenti registra solo il punto.</p>
+        <p><strong>3. Cambi e libero</strong><br>Registra sempre chi esce e chi entra prima del rally successivo. Così il conteggio dei rally realmente giocati resta corretto.</p>
+        <p><strong>4. Rotazione</strong><br>L’app ruota automaticamente Lovvey quando conquista il servizio.</p>
+        <p><strong>5. Correzioni</strong><br>“Annulla rally” elimina l’ultimo rally. “Modifica rally” corregge vincitore, codice o atleta.</p>
+        <p><strong>Codici punto:</strong> AP attacco, BP battuta, MP muro.<br><strong>Codici errore:</strong> EA attacco, EB battuta, ED difesa, EM muro, EP palleggio, ER ricezione, I infrazione.</p>
+      </div>
+      <button class="btn btn-primary btn-block" data-close>Ho capito</button>`);
+  }
+
+  function openModal(title, bodyHtml) {
+    modalRoot.innerHTML = `<section class="modal" role="dialog" aria-modal="true" aria-label="${escapeAttr(title)}"><div class="modal-grip"></div><div class="modal-head"><h2>${escapeHtml(title)}</h2><button class="modal-close" data-close aria-label="Chiudi">×</button></div>${bodyHtml}</section>`;
+    modalRoot.querySelectorAll('[data-close]').forEach((button) => button.onclick = closeModal);
+    modalRoot.onclick = (event) => { if (event.target === modalRoot) closeModal(); };
+  }
+
+  function closeModal() {
+    modalRoot.innerHTML = '';
+  }
+
+  function exportBackup() {
+    saveDb();
+    downloadJson(db, `lovvey-scout-backup-${todayLocal()}.json`);
+    toast('Backup esportato.');
+  }
+
+  function importBackup(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        if (!parsed || !Array.isArray(parsed.matches) || !Array.isArray(parsed.roster)) throw new Error('Formato non valido');
+        if (!confirm(`Importare il backup con ${parsed.matches.length} partite? L’archivio locale corrente verrà sostituito.`)) return;
+        db = parsed;
+        db.activeMatchId = null;
+        saveDb();
+        navigate('home');
+        toast('Backup importato.');
+      } catch (_) { toast('Il file non è un backup Lovvey valido.'); }
+    };
+    reader.readAsText(file);
+  }
+
+  function downloadJson(data, filename) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    downloadBlob(blob, filename);
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function activeMatch() {
+    return db.matches.find((match) => match.id === db.activeMatchId) || null;
+  }
+
+  function currentSet(match) {
+    if (!match?.sets?.length) return null;
+    return [...match.sets].reverse().find((set) => !set.closed) || match.sets[match.sets.length - 1];
+  }
+
+  function hasOpenSet(match) {
+    return !!match?.sets?.some((set) => !set.closed);
+  }
+
+  function activeRoster() {
+    return db.roster.filter((player) => player.active !== false).sort((a, b) => Number(a.number) - Number(b.number));
+  }
+
+  function playerByNumber(number) {
+    return db.roster.find((player) => Number(player.number) === Number(number)) || null;
+  }
+
+  function playerOption(player) {
+    return `<option value="${player.number}">#${player.number}${player.name ? ` · ${escapeHtml(player.name)}` : ''} · ${escapeHtml(player.role || '')}</option>`;
+  }
+
+  function nextSeq(set) {
+    return Math.max(0, ...(set.events || []).map((event) => Number(event.seq) || 0)) + 1;
+  }
+
+  function findLastIndex(array, predicate) {
+    for (let index = array.length - 1; index >= 0; index -= 1) if (predicate(array[index], index)) return index;
+    return -1;
+  }
+
+  function fileStem(match) {
+    return `Lovvey_${match.opponent || 'Partita'}_${match.date || todayLocal()}`.replace(/[^a-zA-Z0-9À-ÿ_-]+/g, '_').replace(/_+/g, '_').slice(0, 100);
+  }
+
+  function todayLocal() {
+    const now = new Date();
+    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 10);
+  }
+
+  function formatDate(value) {
+    if (!value) return 'Data non indicata';
+    const [y, m, d] = value.split('-').map(Number);
+    return new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(y, m - 1, d));
+  }
+
+  function shortName(value) {
+    const text = String(value || 'Avversaria').trim();
+    return text.length > 13 ? text.slice(0, 12) + '…' : text;
+  }
+
+  function clean(value) { return String(value || '').trim(); }
+  function fmt(value) { return Number(value || 0).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function escapeHtml(value) { return String(value ?? '').replace(/[&<>'"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[ch])); }
+  function escapeAttr(value) { return escapeHtml(value); }
+
+  function toast(message) {
+    const el = document.getElementById('toast');
+    el.textContent = message;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+})();
