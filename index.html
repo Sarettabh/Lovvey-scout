@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <meta name="theme-color" content="#5a287d">
+  <meta name="description" content="Console mobile per rilevare rally, rotazioni e statistiche delle partite Lovvey.">
+  <title>Lovvey Scout</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <button id="homeBtn" class="icon-button" aria-label="Archivio partite" title="Archivio">⌂</button>
+      <div class="brand">
+        <span class="brand-ball">●</span>
+        <div><strong>LOVVEY</strong><small>SCOUT</small></div>
+      </div>
+      <button id="menuBtn" class="icon-button" aria-label="Apri menu" title="Menu">☰</button>
+    </header>
+
+    <main id="main" tabindex="-1"></main>
+
+    <nav id="bottomNav" class="bottom-nav hidden" aria-label="Navigazione partita">
+      <button data-view="live">🏐<span>Partita</span></button>
+      <button data-view="stats">▥<span>Statistiche</span></button>
+      <button data-view="export">⇩<span>Esporta</span></button>
+    </nav>
+  </div>
+
+  <div id="modalRoot" class="modal-root" aria-live="polite"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <input id="importInput" type="file" accept="application/json,.json" hidden>
+
+  <script src="vendor/xlsx.full.min.js"></script>
+  <script src="core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
