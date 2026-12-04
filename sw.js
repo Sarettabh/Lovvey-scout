@@ -1,4 +1,4 @@
-const CACHE = 'lovvey-scout-v3-github-pages';
+const CACHE = 'lovvey-scout-v1.3-github-pages';
 const ASSET_PATHS = [
   './', './index.html', './styles.css', './core.js', './app.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png',

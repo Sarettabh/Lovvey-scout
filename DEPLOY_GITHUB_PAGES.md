@@ -1,21 +1,23 @@
-# Pubblicazione su GitHub Pages
+# Aggiornare Lovvey Scout v1.3 su GitHub Pages
 
-Questa è la versione **1.2**, predisposta per un repository di progetto pubblicato sotto un percorso come:
+## Prima di sostituire i file
 
-`https://NOMEUTENTE.github.io/Lovvey-scout/`
+1. Apri la v1.2 sul dispositivo dove sono presenti le partite.
+2. Vai in **Menu → Esporta backup completo**.
+3. Conserva il file JSON: l’aggiornamento normalmente non cancella i dati, ma il backup è la protezione necessaria.
 
-Tutti gli asset sono risolti relativamente alla cartella del progetto. Non sono presenti riferimenti a `/styles.css`, `/app.js` o altri percorsi assoluti dalla root del dominio.
+## Metodo dal sito GitHub
 
-## Sostituzione dei file nel repository
+1. Scarica ed estrai `Lovvey_Scout_GitHub_Pages_v1.3.zip`.
+2. Apri su GitHub il repository `Lovvey-scout`.
+3. Nella root del repository elimina o sostituisci i vecchi file dell’app.
+4. Usa **Add file → Upload files** e trascina **il contenuto estratto**, non la cartella esterna.
+5. Controlla che `index.html`, `app.js`, `core.js`, `styles.css`, `sw.js` e `manifest.webmanifest` siano direttamente nella root.
+6. Mantieni le cartelle `icons/` e `vendor/` con i loro file.
+7. Verifica che sia presente `.nojekyll`.
+8. Scrivi un messaggio come `Aggiornamento Lovvey Scout v1.3` e premi **Commit changes** sul branch `main`.
 
-1. Scarica ed estrai `Lovvey_Scout_GitHub_Pages_v1.2.zip`.
-2. Copia **il contenuto estratto** nella root del repository GitHub `Lovvey-scout`.
-3. `index.html` deve trovarsi direttamente nella root del repository, accanto a `styles.css`, `app.js` e `core.js`.
-4. Mantieni le cartelle `icons/` e `vendor/` con i loro contenuti.
-5. Mantieni il file `.nojekyll`.
-6. Esegui commit e push sul branch pubblicato da GitHub Pages.
-
-La struttura corretta è:
+Struttura corretta:
 
 ```text
 Lovvey-scout/
@@ -26,6 +28,9 @@ Lovvey-scout/
 ├── core.js
 ├── sw.js
 ├── manifest.webmanifest
+├── VERSION.txt
+├── README.md
+├── CHANGELOG_v1.3.md
 ├── icons/
 │   ├── icon.svg
 │   ├── icon-192.png
@@ -34,26 +39,53 @@ Lovvey-scout/
     └── xlsx.full.min.js
 ```
 
-Non caricare una cartella `lovvey-scout` aggiuntiva dentro il repository: in quel caso gli asset finirebbero sotto `/Lovvey-scout/lovvey-scout/`.
+Non caricare una cartella `Lovvey_Scout_GitHub_Pages_v1.3` dentro il repository: in quel caso `index.html` non sarebbe nella root pubblicata.
 
-## Impostazioni GitHub Pages
+## Controllare GitHub Pages
 
-In **Settings → Pages** seleziona:
+In **Settings → Pages** imposta:
 
-- **Deploy from a branch**;
-- il branch contenente questi file, normalmente `main`;
-- cartella `/ (root)`.
+- **Source:** Deploy from a branch;
+- **Branch:** `main`;
+- **Folder:** `/ (root)`.
 
-Dopo la pubblicazione apri l’indirizzo con la barra finale:
+Attendi il completamento del deploy, poi apri:
 
-`https://NOMEUTENTE.github.io/Lovvey-scout/`
+```text
+https://NOMEUTENTE.github.io/Lovvey-scout/
+```
 
-## Aggiornamento da una versione già aperta
+## Forzare l’aggiornamento dalla v1.2
 
-La v1.2 usa una nuova cache del service worker. Dopo il deploy:
+La v1.3 ha una cache nuova. Sul telefono/tablet:
 
-1. ricarica la pagina;
-2. se il browser mostra ancora la vecchia versione, chiudi e riapri l’app;
-3. come ultima risorsa, elimina i dati del sito per quella pagina e ricarica.
+1. apri l’indirizzo in Safari o Chrome e ricarica;
+2. chiudi completamente l’app aggiunta alla Home e riaprila;
+3. verifica nel menu che compaia **v1.3**;
+4. se resta la vecchia versione, rimuovi l’icona dalla Home, visita nuovamente il sito nel browser e reinstallala.
 
-Prima di cancellare dati del sito, esporta il backup JSON delle partite: l’archivio è salvato localmente nel browser.
+Solo come ultima risorsa cancella i dati del sito: prima esporta il backup JSON, perché questa operazione può eliminare le partite locali.
+
+## Installare su iPhone/iPad
+
+1. Apri l’indirizzo GitHub Pages in **Safari**.
+2. Tocca **Condividi**.
+3. Tocca **Aggiungi alla schermata Home**.
+4. Conferma con **Aggiungi**.
+
+## Installare su Android
+
+1. Apri l’indirizzo GitHub Pages in **Chrome**.
+2. Tocca il menu **⋮**.
+3. Tocca **Installa app** oppure **Aggiungi a schermata Home**.
+4. Conferma.
+
+## Verifica rapida dopo il deploy
+
+1. Il menu mostra v1.3.
+2. Un nuovo set richiede il pulsante **Inizia set**.
+3. Il cronometro avanza.
+4. Con Lovvey al servizio compare **ACE**; con l’avversaria al servizio compare **EBA**.
+5. ACE ed EB mostrano l’attribuzione automatica alla P1.
+6. A 25–23 (o 15–13 nel quinto) i pulsanti punto si bloccano e compare la conferma di fine set.
+7. L’Excel contiene timestamp, tempo set, P1–P6, ACE, EBA e cambi automatici.

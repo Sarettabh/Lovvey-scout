@@ -5,14 +5,21 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const POINT_CODES = ['AP', 'BP', 'MP'];
+  // BP remains readable for matches recorded with v1.2, but it is no longer
+  // offered for new rallies. ACE is the direct service point in v1.3.
+  const POINT_CODES = ['AP', 'ACE', 'MP'];
+  const LEGACY_POINT_CODES = ['BP'];
+  const TEAM_CODES = ['EBA'];
   const ERROR_CODES = ['EA', 'EB', 'ED', 'EM', 'EP', 'ER', 'I'];
-  const ALL_CODES = [...POINT_CODES, ...ERROR_CODES];
+  const PLAYER_CODES = [...POINT_CODES, ...LEGACY_POINT_CODES, ...ERROR_CODES];
+  const ALL_CODES = [...POINT_CODES, ...LEGACY_POINT_CODES, ...TEAM_CODES, ...ERROR_CODES];
 
   const CODE_LABELS = {
     AP: 'Attacco punto',
-    BP: 'Battuta punto',
+    ACE: 'Ace Lovvey',
+    BP: 'Battuta punto (storico v1.2)',
     MP: 'Muro punto',
+    EBA: 'Errore battuta avversaria',
     EA: 'Errore attacco',
     EB: 'Errore battuta',
     ED: 'Errore difesa',
@@ -67,8 +74,17 @@
       rallyCount: 0,
       snapshots: {},
       rallyRows: [],
-      substitutionRows: []
+      substitutionRows: [],
+      liberoId: set.liberoId == null ? null : Number(set.liberoId),
+      liberoCentralId: null,
+      autoCentralIds: new Set((set.autoLiberoCentralIds || []).map(Number))
     };
+
+    // A v1.2 set has no autoLibero flag and therefore keeps its historical,
+    // fully manual substitutions unchanged.
+    if (set.autoLibero && state.liberoId != null && state.autoCentralIds.size) {
+      reconcileAutoLibero(state, set, 'Inizio set');
+    }
 
     const events = [...(set.events || [])].sort((a, b) => (a.seq || 0) - (b.seq || 0));
 
@@ -81,6 +97,9 @@
           slot = POSITION_KEYS.find((key) => state.positions[key] === exitId) || slot;
         }
         if (slot && POSITION_KEYS.includes(slot)) state.positions[slot] = enterId;
+        if (state.autoCentralIds.has(exitId)) state.autoCentralIds.delete(exitId);
+        if (event.entersRole === 'Centrale') state.autoCentralIds.add(enterId);
+        if (exitId === state.liberoId) state.liberoCentralId = null;
         state.substitutionRows.push({
           ...event,
           beforeRally: state.rallyCount + 1,
@@ -116,6 +135,10 @@
         state.server = 'Avversaria';
       }
 
+      if (set.autoLibero && state.liberoId != null && state.autoCentralIds.size) {
+        reconcileAutoLibero(state, set, 'Rotazione automatica');
+      }
+
       const after = snapshot(state);
       state.rallyRows.push({
         ...event,
@@ -135,6 +158,51 @@
     });
 
     return state;
+  }
+
+  function reconcileAutoLibero(state, set, reason) {
+    const liberoId = state.liberoId;
+    if (liberoId == null) return;
+
+    let liberoSlot = POSITION_KEYS.find((key) => Number(state.positions[key]) === liberoId);
+    if (liberoSlot) {
+      const mustReturnCentral = ['P2', 'P3', 'P4'].includes(liberoSlot) ||
+        (liberoSlot === 'P1' && state.server === 'Lovvey');
+      if (mustReturnCentral && state.liberoCentralId != null) {
+        autoSwap(state, liberoSlot, liberoId, state.liberoCentralId, reason);
+        state.liberoCentralId = null;
+        liberoSlot = null;
+      }
+    }
+
+    if (liberoSlot) return;
+    const eligibleSlot = ['P5', 'P6', 'P1'].find((key) => {
+      const number = Number(state.positions[key]);
+      if (!state.autoCentralIds.has(number)) return false;
+      return key !== 'P1' || state.server === 'Avversaria';
+    });
+    if (!eligibleSlot) return;
+
+    const centralId = Number(state.positions[eligibleSlot]);
+    autoSwap(state, eligibleSlot, centralId, liberoId, reason);
+    state.liberoCentralId = centralId;
+  }
+
+  function autoSwap(state, slot, exits, enters, reason) {
+    state.positions[slot] = Number(enters);
+    state.substitutionRows.push({
+      id: `auto-${state.rallyCount}-${slot}-${exits}-${enters}`,
+      type: 'substitution',
+      exits: Number(exits),
+      enters: Number(enters),
+      slot,
+      changeType: 'Libero automatico',
+      automatic: true,
+      reason,
+      beforeRally: state.rallyCount + 1,
+      scoreLovvey: state.scoreLovvey,
+      scoreOpponent: state.scoreOpponent
+    });
   }
 
   function snapshot(state) {
@@ -169,7 +237,7 @@
       name: player.name || '',
       role: player.role || 'Altro',
       ralliesPlayed: 0,
-      AP: 0, BP: 0, MP: 0,
+      AP: 0, ACE: 0, BP: 0, MP: 0,
       EA: 0, EB: 0, ED: 0, EM: 0, EP: 0, ER: 0, I: 0,
       points: 0,
       errors: 0,
@@ -195,13 +263,13 @@
           const number = Number(rally.athleteId);
           if (!rows.has(number)) rows.set(number, emptyPlayerStats({ number, role: 'Altro' }));
           const row = rows.get(number);
-          if (ALL_CODES.includes(rally.code)) row[rally.code] += 1;
+           if (PLAYER_CODES.includes(rally.code)) row[rally.code] += 1;
         }
       });
     });
 
     rows.forEach((row) => {
-      row.points = POINT_CODES.reduce((sum, code) => sum + row[code], 0);
+      row.points = [...POINT_CODES, ...LEGACY_POINT_CODES].reduce((sum, code) => sum + row[code], 0);
       row.errors = ERROR_CODES.reduce((sum, code) => sum + row[code], 0);
       const factor = row.ralliesPlayed ? 100 / row.ralliesPlayed : 0;
       row.pointsPer100 = round2(row.points * factor);
@@ -223,7 +291,7 @@
           ralliesPlayed: 0,
           points: 0,
           errors: 0,
-          AP: 0, BP: 0, MP: 0,
+           AP: 0, ACE: 0, BP: 0, MP: 0,
           EA: 0, EB: 0, ED: 0, EM: 0, EP: 0, ER: 0, I: 0,
           pointsPer100: 0,
           errorsPer100: 0,
@@ -233,7 +301,7 @@
       const row = map.get(role);
       row.athletes += 1;
       row.ralliesPlayed += player.ralliesPlayed;
-      ALL_CODES.forEach((code) => { row[code] += player[code]; });
+      PLAYER_CODES.forEach((code) => { row[code] += player[code]; });
       row.points += player.points;
       row.errors += player.errors;
     });
@@ -273,13 +341,27 @@
     return { setsLovvey, setsOpponent, pointsLovvey, pointsOpponent, rallies, setRows };
   }
 
+  function computeTeamCodes(match) {
+    const totals = {};
+    ALL_CODES.forEach((code) => { totals[code] = 0; });
+    (match.sets || []).forEach((set) => {
+      deriveSetState(set).rallyRows.forEach((rally) => {
+        if (ALL_CODES.includes(rally.code)) totals[rally.code] += 1;
+      });
+    });
+    return totals;
+  }
+
   function round2(value) {
     return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
   }
 
   return {
     POINT_CODES,
+    LEGACY_POINT_CODES,
+    TEAM_CODES,
     ERROR_CODES,
+    PLAYER_CODES,
     ALL_CODES,
     CODE_LABELS,
     POSITION_KEYS,
@@ -292,6 +374,7 @@
     canFinishSet,
     computePlayerStats,
     computeRoleStats,
+    computeTeamCodes,
     matchSummary,
     round2
   };

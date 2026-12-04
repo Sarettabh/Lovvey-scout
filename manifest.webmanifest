@@ -1,13 +1,13 @@
 {
   "name": "Lovvey Scout",
   "short_name": "Lovvey Scout",
-  "description": "Rilevazione mobile di rally, rotazioni, cambi e statistiche Lovvey.",
+  "description": "Rilevazione mobile di rally, rotazioni, libero automatico, cronometro e statistiche Lovvey.",
   "lang": "it",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "background_color": "#f5f2f7",
   "theme_color": "#5a287d",
   "icons": [

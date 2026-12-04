@@ -1,6 +1,1 @@
-Lovvey Scout 1.2
-
-- GitHub Pages project-path compatibility (/Lovvey-scout/)
-- All CSS, JavaScript, manifest, icon and service-worker URLs are relative to the app base path
-- Service-worker cache scoped to the project path
-- Automatic rotation correction from v1.1 retained
+1.3
