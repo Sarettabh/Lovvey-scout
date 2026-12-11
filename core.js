@@ -16,7 +16,7 @@
 
   const CODE_LABELS = {
     AP: 'Attacco punto',
-    ACE: 'Ace Lovvey',
+    ACE: 'Ace della propria squadra',
     BP: 'Battuta punto (storico v1.2)',
     MP: 'Muro punto',
     EBA: 'Errore battuta avversaria',

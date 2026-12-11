@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
   <meta name="theme-color" content="#5a287d">
-  <meta name="description" content="Console mobile e tablet per rally, rotazioni, libero automatico, cronometro e statistiche Lovvey.">
+  <meta name="description" content="Console mobile e tablet per rally, rotazioni, libero automatico, cronometro e statistiche di pallavolo.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Lovvey Scout">
+  <meta name="apple-mobile-web-app-title" content="Lovvey Scout" id="appleAppTitle">
   <base href="./">
   <title>Lovvey Scout</title>
   <link rel="manifest" href="./manifest.webmanifest">
@@ -21,7 +21,7 @@
       <button id="homeBtn" class="icon-button" aria-label="Archivio partite" title="Archivio">⌂</button>
       <div class="brand">
         <span class="brand-ball">●</span>
-        <div><strong>LOVVEY</strong><small>SCOUT</small></div>
+        <div><strong id="brandPrimary">LOVVEY</strong><small id="brandSecondary">SCOUT</small></div>
       </div>
       <button id="menuBtn" class="icon-button" aria-label="Apri menu" title="Menu">☰</button>
     </header>
@@ -39,6 +39,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <input id="importInput" type="file" accept="application/json,.json" hidden>
 
+  <script src="./app-config.js"></script>
   <script src="./vendor/xlsx.full.min.js"></script>
   <script src="./core.js"></script>
   <script src="./app.js"></script>

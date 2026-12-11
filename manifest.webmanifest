@@ -1,7 +1,7 @@
 {
   "name": "Lovvey Scout",
   "short_name": "Lovvey Scout",
-  "description": "Rilevazione mobile di rally, rotazioni, libero automatico, cronometro e statistiche Lovvey.",
+  "description": "Rilevazione mobile multi-rosa di rally, rotazioni, libero automatico, cronometro e statistiche di pallavolo.",
   "lang": "it",
   "id": "./",
   "start_url": "./",

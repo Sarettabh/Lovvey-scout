@@ -2,9 +2,11 @@
   'use strict';
 
   const C = window.LovveyCore;
+  const CONFIG = window.LovveyScoutConfig || {};
   const DB_KEY = 'lovvey-scout-db-v1';
-  const APP_VERSION = '1.3';
-  const DEFAULT_ROSTER = [
+  const APP_NAME = CONFIG.appName || 'Lovvey Scout';
+  const APP_VERSION = '1.4';
+  const DEFAULT_PLAYERS = [
     { number: 10, name: '', role: 'Libero', active: true },
     { number: 13, name: '', role: 'Banda', active: true },
     { number: 16, name: '', role: 'Palleggio', active: true },
@@ -16,6 +18,10 @@
     { number: 71, name: '', role: 'Banda', active: true },
     { number: 72, name: '', role: 'Banda', active: true },
     { number: 98, name: '', role: 'Libero', active: true }
+  ];
+  const DEFAULT_ROSTERS = [
+    { id: 'roster-lovvey-white', name: CONFIG.defaultTeamName || 'Lovvey White', players: C.deepClone(DEFAULT_PLAYERS) },
+    { id: 'roster-prima-divisione', name: 'Prima Divisione', players: [] }
   ];
 
   let db = loadDb();
@@ -46,23 +52,73 @@
     navigator.serviceWorker.register(serviceWorkerUrl, { scope: './' }).catch(() => {});
   }
 
+  applyAppIdentity();
   render();
 
   function loadDb() {
     try {
       const parsed = JSON.parse(localStorage.getItem(DB_KEY));
-      if (parsed && Array.isArray(parsed.matches) && Array.isArray(parsed.roster)) {
-        parsed.version = 2;
-        return parsed;
+      if (parsed && Array.isArray(parsed.matches)) {
+        if (Array.isArray(parsed.rosters)) return normalizeDb(parsed);
+        if (Array.isArray(parsed.roster)) {
+          const legacyRoster = {
+            id: 'roster-lovvey-white',
+            name: CONFIG.defaultTeamName || 'Lovvey White',
+            players: C.deepClone(parsed.roster)
+          };
+          parsed.rosters = [legacyRoster, { id: 'roster-prima-divisione', name: 'Prima Divisione', players: [] }];
+          parsed.activeRosterId = legacyRoster.id;
+          parsed.matches.forEach((match) => {
+            match.rosterId = match.rosterId || legacyRoster.id;
+            match.rosterName = match.rosterName || legacyRoster.name;
+            match.rosterSnapshot = Array.isArray(match.rosterSnapshot) ? match.rosterSnapshot : C.deepClone(legacyRoster.players);
+          });
+          delete parsed.roster;
+          return normalizeDb(parsed);
+        }
       }
     } catch (_) {}
     return {
-      version: 2,
-      roster: C.deepClone(DEFAULT_ROSTER),
+      version: 3,
+      rosters: C.deepClone(DEFAULT_ROSTERS),
+      activeRosterId: DEFAULT_ROSTERS[0].id,
       matches: [],
       activeMatchId: null,
       updatedAt: new Date().toISOString()
     };
+  }
+
+  function normalizeDb(value) {
+    value.version = 3;
+    value.rosters = value.rosters
+      .filter((roster) => roster && typeof roster === 'object')
+      .map((roster, index) => ({
+        id: String(roster.id || C.uid(`roster-${index + 1}`)),
+        name: clean(roster.name) || `Rosa ${index + 1}`,
+        players: Array.isArray(roster.players) ? roster.players : []
+      }));
+    if (!value.rosters.length) value.rosters = C.deepClone(DEFAULT_ROSTERS);
+    if (!value.rosters.some((roster) => roster.id === value.activeRosterId)) value.activeRosterId = value.rosters[0].id;
+    value.matches.forEach((match) => {
+      const roster = value.rosters.find((item) => item.id === match.rosterId) || value.rosters[0];
+      match.rosterId = roster.id;
+      match.rosterName = match.rosterName || roster.name;
+      match.rosterSnapshot = Array.isArray(match.rosterSnapshot) ? match.rosterSnapshot : C.deepClone(roster.players);
+    });
+    return value;
+  }
+
+  function applyAppIdentity() {
+    document.title = APP_NAME;
+    const appleTitle = document.getElementById('appleAppTitle');
+    if (appleTitle) appleTitle.setAttribute('content', APP_NAME);
+    const words = APP_NAME.trim().split(/\s+/);
+    const first = words.shift() || 'LOVVEY';
+    const rest = words.join(' ') || 'SCOUT';
+    const primary = document.getElementById('brandPrimary');
+    const secondary = document.getElementById('brandSecondary');
+    if (primary) primary.textContent = first.toUpperCase();
+    if (secondary) secondary.textContent = rest.toUpperCase();
   }
 
   function saveDb() {
@@ -110,7 +166,7 @@
       <section class="section">
         <div class="section-head">
           <div><p class="eyebrow">Archivio locale</p><h2>Partite</h2></div>
-          <button class="btn btn-small btn-ghost" id="rosterBtn">Rosa</button>
+          <button class="btn btn-small btn-ghost" id="rostersBtn">Rose</button>
         </div>
         ${sorted.length ? `<div class="match-list">${sorted.map(matchCard).join('')}</div>` : `
           <div class="empty"><strong>Nessuna partita ancora</strong>Crea la prima partita e prepara la formazione del set.</div>`}
@@ -129,7 +185,7 @@
     document.getElementById('newMatchBtn').onclick = () => navigate('new-match');
     const resume = document.getElementById('resumeBtn');
     if (resume) resume.onclick = () => navigate(hasOpenSet(activeMatch()) ? 'live' : 'set-setup');
-    document.getElementById('rosterBtn').onclick = openRoster;
+    document.getElementById('rostersBtn').onclick = openRosterManager;
     document.getElementById('backupBtn').onclick = exportBackup;
     document.getElementById('restoreBtn').onclick = () => importInput.click();
     main.querySelectorAll('[data-open-match]').forEach((button) => {
@@ -147,8 +203,8 @@
     return `<article class="card match-card">
       <div>
         <span class="status ${statusClass}">${escapeHtml(match.status || 'Da giocare')}</span>
-        <h3>Lovvey – ${escapeHtml(match.opponent || 'Avversaria')}</h3>
-        <div class="match-meta"><span>${formatDate(match.date)}</span><span>${escapeHtml(match.venue || '')}</span><span>${summary.rallies} rally</span></div>
+         <h3>${escapeHtml(teamName(match))} – ${escapeHtml(match.opponent || 'Avversaria')}</h3>
+         <div class="match-meta"><span>${formatDate(match.date)}</span><span>${escapeHtml(match.venue || '')}</span><span>${summary.rallies} rally</span></div>
       </div>
       <div>
         <div class="score-pill">${summary.setsLovvey}–${summary.setsOpponent}</div>
@@ -158,9 +214,11 @@
   }
 
   function renderNewMatch() {
+    const selectedRosterId = db.rosters.some((roster) => roster.id === db.activeRosterId) ? db.activeRosterId : db.rosters[0]?.id;
     main.innerHTML = `
       <section class="section-head"><div><p class="eyebrow">Nuova partita</p><h2>Dati iniziali</h2></div></section>
       <form id="matchForm" class="card card-pad form-grid two">
+        <label class="field wide">Rosa<select name="rosterId" required>${db.rosters.map((roster) => `<option value="${escapeAttr(roster.id)}" ${roster.id === selectedRosterId ? 'selected' : ''}>${escapeHtml(roster.name)} · ${roster.players.filter((player) => player.active !== false).length} atlete attive</option>`).join('')}</select></label>
         <label class="field wide">Avversaria<input name="opponent" required maxlength="80" placeholder="Nome squadra"></label>
         <label class="field">Data<input name="date" type="date" required value="${todayLocal()}"></label>
         <label class="field">Casa / trasferta<select name="venue"><option>Casa</option><option>Trasferta</option><option>Campo neutro</option></select></label>
@@ -169,15 +227,23 @@
         <label class="field wide">Note<input name="notes" maxlength="200" placeholder="Facoltative"></label>
         <div class="wide actions-row">
           <button type="button" class="btn btn-ghost" id="cancelNew">Annulla</button>
+          <button type="button" class="btn btn-soft" id="manageRostersFromMatch">Gestisci rose</button>
           <button class="btn btn-primary">Crea e prepara il set 1</button>
         </div>
       </form>`;
     document.getElementById('cancelNew').onclick = () => navigate('home');
+    document.getElementById('manageRostersFromMatch').onclick = openRosterManager;
     document.getElementById('matchForm').onsubmit = (event) => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
+      const roster = rosterById(String(form.get('rosterId') || ''));
+      if (!roster) return toast('Seleziona una rosa valida.');
+      if (roster.players.filter((player) => player.active !== false).length < 6) return toast(`La rosa ${roster.name} deve avere almeno 6 atlete attive.`);
       const match = {
         id: C.uid('match'),
+        rosterId: roster.id,
+        rosterName: roster.name,
+        rosterSnapshot: C.deepClone(roster.players),
         opponent: clean(form.get('opponent')),
         date: String(form.get('date') || ''),
         venue: String(form.get('venue') || ''),
@@ -188,6 +254,7 @@
         createdAt: new Date().toISOString(),
         sets: []
       };
+      db.activeRosterId = roster.id;
       db.matches.push(match);
       db.activeMatchId = match.id;
       saveDb();
@@ -200,12 +267,12 @@
     if (!match) return navigate('home');
     const setNumber = (match.sets || []).length + 1;
     if (setNumber > 5) return navigate('stats');
-    const roster = activeRoster();
+    const roster = activeRoster(match);
     const options = `<option value="">Seleziona</option>${roster.map(playerOption).join('')}`;
     main.innerHTML = `
       <section class="section-head">
         <div><p class="eyebrow">${escapeHtml(match.opponent)}</p><h2>Formazione set ${setNumber}</h2></div>
-        <button class="btn btn-small btn-ghost" id="editRosterFromSet">Rosa</button>
+         <button class="btn btn-small btn-ghost" id="editRosterFromSet">${escapeHtml(teamName(match))}</button>
       </section>
       <div class="notice">Inserisci le sei posizioni iniziali. Se selezioni un libero, l’app gestisce automaticamente l’avvicendamento con le centrali: la centrale serve in P1 e il libero entra quando il turno di servizio termina.</div>
       <form id="setForm" class="card card-pad form-grid" style="margin-top:12px">
@@ -214,7 +281,7 @@
         </div>
         <div class="form-grid two" style="margin-top:8px">
           <label class="field">Libero disponibile<select name="libero"><option value="">Nessuno</option>${roster.filter((p) => p.role === 'Libero').map(playerOption).join('')}</select></label>
-          <label class="field">Primo servizio<select name="firstServe"><option>Lovvey</option><option>Avversaria</option></select></label>
+          <label class="field">Primo servizio<select name="firstServe"><option value="Lovvey">${escapeHtml(teamName(match))}</option><option value="Avversaria">Avversaria</option></select></label>
         </div>
         <div class="actions-row">
           <button type="button" class="btn btn-ghost" id="backToArchive">Archivio</button>
@@ -222,7 +289,7 @@
         </div>
       </form>`;
 
-    document.getElementById('editRosterFromSet').onclick = openRoster;
+    document.getElementById('editRosterFromSet').onclick = () => openRoster(match.rosterId);
     document.getElementById('backToArchive').onclick = () => navigate('home');
     document.getElementById('setForm').onsubmit = (event) => {
       event.preventDefault();
@@ -239,7 +306,7 @@
         initial,
         liberoId,
          autoLibero: liberoId != null,
-         autoLiberoCentralIds: Object.values(initial).filter((number) => playerByNumber(number)?.role === 'Centrale'),
+          autoLiberoCentralIds: Object.values(initial).filter((number) => playerByNumber(number, match)?.role === 'Centrale'),
         firstServe: String(form.get('firstServe')),
         events: [],
         closed: false,
@@ -261,6 +328,7 @@
     if (!set || set.closed) return navigate('set-setup');
     const state = C.deriveSetState(set);
     const opponent = match.opponent || 'Avversaria';
+    const ownTeam = teamName(match);
 
     if (!set.startedAt) {
       main.innerHTML = `
@@ -270,7 +338,7 @@
           <h3>Avvia il cronometro al primo servizio</h3>
           <p class="muted small">Da questo momento ogni rally salverà automaticamente ora esatta e tempo trascorso nel set.</p>
           ${courtHtml(state.positions)}
-          <div class="notice" style="margin-top:12px">Primo servizio: <strong>${escapeHtml(state.server)}</strong>${set.liberoId != null ? ' · libero automatico attivo' : ''}</div>
+          <div class="notice" style="margin-top:12px">Primo servizio: <strong>${escapeHtml(displayTeam(state.server, match))}</strong>${set.liberoId != null ? ' · libero automatico attivo' : ''}</div>
           <button class="btn btn-accent btn-block" id="startSetBtn" style="margin-top:14px">▶ Inizia set ${set.number}</button>
         </section>`;
       document.getElementById('startSetBtn').onclick = () => {
@@ -289,12 +357,12 @@
       <section class="scoreboard">
         <div class="score-top"><span class="tag">SET ${set.number}</span><span class="small">Rally ${state.rallyCount + 1} · <strong id="setClock">${formatDuration(elapsedSince(set.startedAt))}</strong></span></div>
         <div class="score-main">
-          <div class="team-score"><strong>${state.scoreLovvey}</strong><span>Lovvey</span></div>
+          <div class="team-score"><strong>${state.scoreLovvey}</strong><span>${escapeHtml(ownTeam)}</span></div>
           <div class="score-dash">–</div>
           <div class="team-score"><strong>${state.scoreOpponent}</strong><span>${escapeHtml(opponent)}</span></div>
         </div>
         <div class="score-info">
-          <span class="info-chip serve">Servizio: ${state.server}</span>
+          <span class="info-chip serve">Servizio: ${escapeHtml(displayTeam(state.server, match))}</span>
           <span class="info-chip">Rotazione ${state.rotation}</span>
           ${setPoint ? '<span class="info-chip">Set terminato: conferma</span>' : ''}
           ${set.number === 5 && set.courtChangeAtRally ? `<span class="info-chip">Cambio campo · R${set.courtChangeAtRally}</span>` : ''}
@@ -302,7 +370,7 @@
       </section>
 
       <section class="point-buttons" aria-label="Registra il vincitore del rally">
-        <button class="point-btn lovvey" id="pointLovvey" ${setPoint ? 'disabled' : ''}><span>＋</span>Punto Lovvey</button>
+        <button class="point-btn lovvey" id="pointLovvey" ${setPoint ? 'disabled' : ''}><span>＋</span>Punto ${escapeHtml(shortName(ownTeam))}</button>
         <button class="point-btn opponent" id="pointOpponent" ${setPoint ? 'disabled' : ''}><span>＋</span>Punto ${escapeHtml(shortName(opponent))}</button>
       </section>
 
@@ -313,7 +381,7 @@
       </section>
 
       <section class="court-wrap card card-pad">
-        <div class="section-head"><div><p class="eyebrow">In campo adesso</p><h3>Posizioni Lovvey</h3></div><span class="small muted">R${state.rotation}${set.autoLibero ? ' · libero auto' : ''}</span></div>
+         <div class="section-head"><div><p class="eyebrow">In campo adesso</p><h3>Posizioni ${escapeHtml(ownTeam)}</h3></div><span class="small muted">R${state.rotation}${set.autoLibero ? ' · libero auto' : ''}</span></div>
         ${courtHtml(state.positions)}
       </section>
 
@@ -335,16 +403,17 @@
   }
 
   function courtHtml(positions) {
+    const match = activeMatch();
     return `<div class="court">${['P4','P3','P2','P5','P6','P1'].map((pos) => {
-      const player = playerByNumber(positions[pos]);
+      const player = playerByNumber(positions[pos], match);
       return `<div class="court-player" data-pos="${pos}"><em>${pos}</em><strong>#${positions[pos] ?? '—'}</strong><small>${escapeHtml(player?.name || player?.role || '')}</small></div>`;
     }).join('')}</div>`;
   }
 
   function timelineRow(row) {
-    const player = row.athleteId == null ? null : playerByNumber(row.athleteId);
+    const player = row.athleteId == null ? null : playerByNumber(row.athleteId, activeMatch());
     const detail = `${row.code ? `${row.code}${player ? ` · #${player.number}` : ''}` : 'nessun dettaglio'}${row.lovveySideOut ? ' · rotazione' : ''}`;
-    return `<div class="timeline-row"><div class="timeline-rally">R${row.rallyNo}<small>${formatDuration(row.setElapsedMs)}</small></div><div class="timeline-detail"><strong>${row.winner}</strong><br>${escapeHtml(detail)}</div><div class="timeline-score">${row.scoreLovvey}–${row.scoreOpponent}</div></div>`;
+    return `<div class="timeline-row"><div class="timeline-rally">R${row.rallyNo}<small>${formatDuration(row.setElapsedMs)}</small></div><div class="timeline-detail"><strong>${escapeHtml(displayTeam(row.winner, activeMatch()))}</strong><br>${escapeHtml(detail)}</div><div class="timeline-score">${row.scoreLovvey}–${row.scoreOpponent}</div></div>`;
   }
 
   function openRallyModal(winner, existing = null, editContext = null, saveTarget = null) {
@@ -373,7 +442,7 @@
     if (attributionMode(selectedCode) === 'server') selectedAthlete = servingAthlete;
     if (attributionMode(selectedCode) === 'none') selectedAthlete = null;
 
-    openModal(`Dettaglio punto ${winner}`, `
+    openModal(`Dettaglio punto ${displayTeam(winner, match)}`, `
       <p class="muted small" style="margin-top:0">Il dettaglio è facoltativo. Ora e tempo set sono già acquisiti (${formatTime(pointTimestamp)} · ${formatDuration(pointElapsedMs)}).</p>
       <div class="choice-grid" id="codeChoices">
         <button class="choice ${selectedCode === '' ? 'selected' : ''}" data-code="" type="button">Solo punto<small>Nessuna attribuzione</small></button>
@@ -397,7 +466,7 @@
       const auto = modalRoot.querySelector('#autoAttribution');
       auto.classList.toggle('hidden', mode !== 'server' && selectedCode !== 'EBA');
       auto.textContent = selectedCode === 'EBA'
-        ? 'Errore di battuta avversaria: nessuna attribuzione a un’atleta Lovvey.'
+        ? `Errore di battuta avversaria: nessuna attribuzione a un’atleta ${teamName(match)}.`
         : mode === 'server' ? `${selectedCode} attribuito automaticamente a #${servingAthlete}, in P1 al servizio.` : '';
       modalRoot.querySelectorAll('[data-athlete]').forEach((el) => el.classList.toggle('selected', Number(el.dataset.athlete) === selectedAthlete));
       modalRoot.querySelector('#saveRally').disabled = mode === 'athlete' && selectedAthlete == null;
@@ -438,12 +507,13 @@
   }
 
   function playerChoiceHtml(number, selected) {
-    const player = playerByNumber(number) || { number, name: '', role: '' };
+    const player = playerByNumber(number, activeMatch()) || { number, name: '', role: '' };
     return `<button class="player-choice ${Number(selected) === Number(number) ? 'selected' : ''}" data-athlete="${number}" type="button"><strong>#${number}</strong><small>${escapeHtml(player.name || player.role || '')}</small></button>`;
   }
 
   function editLastRally() {
-    const set = currentSet(activeMatch());
+    const match = activeMatch();
+    const set = currentSet(match);
     const rallies = set.events.filter((event) => event.type === 'rally');
     const rally = rallies[rallies.length - 1];
     if (!rally) return;
@@ -452,8 +522,8 @@
     openModal('Modifica ultimo rally', `
       <p class="muted small">Scegli chi ha realmente vinto il rally. Nel passaggio successivo potrai correggere codice e atleta.</p>
       <div class="choice-grid">
-        <button class="choice ${rally.winner === 'Lovvey' ? 'selected' : ''}" data-edit-winner="Lovvey">Lovvey</button>
-        <button class="choice ${rally.winner === 'Avversaria' ? 'selected' : ''}" data-edit-winner="Avversaria">Avversaria</button>
+        <button class="choice ${rally.winner === 'Lovvey' ? 'selected' : ''}" data-edit-winner="Lovvey">${escapeHtml(teamName(match))}</button>
+        <button class="choice ${rally.winner === 'Avversaria' ? 'selected' : ''}" data-edit-winner="Avversaria">${escapeHtml(match.opponent || 'Avversaria')}</button>
       </div>`);
     modalRoot.querySelectorAll('[data-edit-winner]').forEach((button) => button.onclick = () => {
       const newWinner = button.dataset.editWinner;
@@ -493,11 +563,11 @@
     const set = currentSet(match);
     const state = C.deriveSetState(set);
     const onCourt = Object.values(state.positions).map(Number);
-    const bench = activeRoster().filter((player) => !onCourt.includes(Number(player.number)));
+    const bench = activeRoster(match).filter((player) => !onCourt.includes(Number(player.number)));
     if (!bench.length) return toast('Non ci sono atlete disponibili fuori campo.');
     openModal('Cambio giocatrice / correzione libero', `
       <form id="subForm" class="form-grid">
-        <label class="field">Esce<select name="exits" required><option value="">Seleziona</option>${onCourt.map((n) => `<option value="${n}">#${n} · ${escapeHtml(playerByNumber(n)?.role || '')}</option>`).join('')}</select></label>
+        <label class="field">Esce<select name="exits" required><option value="">Seleziona</option>${onCourt.map((n) => `<option value="${n}">#${n} · ${escapeHtml(playerByNumber(n, match)?.role || '')}</option>`).join('')}</select></label>
         <label class="field">Entra<select name="enters" required><option value="">Seleziona</option>${bench.map(playerOption).join('')}</select></label>
         <label class="field">Tipo<select name="changeType"><option>Cambio giocatrice</option><option>Correzione libero</option><option>Infortunio</option></select></label>
         <div class="notice">Il cambio viene applicato prima del rally ${state.rallyCount + 1} sul punteggio ${state.scoreLovvey}-${state.scoreOpponent}.</div>
@@ -513,7 +583,7 @@
       set.events.push({
         id: C.uid('sub'), seq: nextSeq(set), type: 'substitution',
         exits, enters, slot, changeType: String(form.get('changeType')),
-        exitsRole: playerByNumber(exits)?.role || '', entersRole: playerByNumber(enters)?.role || '',
+        exitsRole: playerByNumber(exits, match)?.role || '', entersRole: playerByNumber(enters, match)?.role || '',
         createdAt: new Date().toISOString()
       });
       saveDb();
@@ -571,16 +641,18 @@
     const match = activeMatch();
     if (!match) return navigate('home');
     const summary = C.matchSummary(match);
-    const playerStats = C.computePlayerStats(match, db.roster);
+    const roster = rosterForMatch(match);
+    const ownTeam = teamName(match);
+    const playerStats = C.computePlayerStats(match, roster);
     const roleStats = C.computeRoleStats(playerStats.filter((row) => row.ralliesPlayed || row.points || row.errors));
     const teamCodes = C.computeTeamCodes(match);
     main.innerHTML = `
       <section class="section-head"><div><p class="eyebrow">${escapeHtml(match.opponent)}</p><h2>Statistiche</h2></div><span class="score-pill">${summary.setsLovvey}–${summary.setsOpponent}</span></section>
       <div class="stat-cards">
         <div class="stat-card"><strong>${summary.rallies}</strong><span>Rally giocati</span></div>
-        <div class="stat-card"><strong>${summary.pointsLovvey}</strong><span>Punti Lovvey</span></div>
+        <div class="stat-card"><strong>${summary.pointsLovvey}</strong><span>Punti ${escapeHtml(ownTeam)}</span></div>
         <div class="stat-card"><strong>${summary.pointsOpponent}</strong><span>Punti avversaria</span></div>
-        <div class="stat-card"><strong>${teamCodes.ACE}</strong><span>ACE Lovvey</span></div>
+        <div class="stat-card"><strong>${teamCodes.ACE}</strong><span>ACE ${escapeHtml(ownTeam)}</span></div>
         <div class="stat-card"><strong>${teamCodes.EBA}</strong><span>EBA avversari</span></div>
       </div>
 
@@ -614,10 +686,11 @@
     const match = activeMatch();
     if (!match) return navigate('home');
     const summary = C.matchSummary(match);
+    const ownTeam = teamName(match);
     main.innerHTML = `
       <section class="section-head"><div><p class="eyebrow">Archivio</p><h2>Esporta partita</h2></div></section>
       <section class="card card-pad">
-        <h3 style="margin-top:0">Lovvey – ${escapeHtml(match.opponent)}</h3>
+        <h3 style="margin-top:0">${escapeHtml(ownTeam)} – ${escapeHtml(match.opponent)}</h3>
         <p class="muted small">${formatDate(match.date)} · ${summary.setsLovvey}-${summary.setsOpponent} · ${summary.rallies} rally</p>
         <div class="notice">Il file Excel include partita, set e formazioni, rally, cambi/libero, statistiche atlete, statistiche per ruolo, rosa e legenda.</div>
         <div class="actions-row" style="margin-top:14px">
@@ -633,7 +706,7 @@
         </div>
       </section>`;
     document.getElementById('excelBtn').onclick = () => exportExcel(match);
-    document.getElementById('matchJsonBtn').onclick = () => downloadJson({ version: 2, appVersion: APP_VERSION, roster: db.roster, match }, fileStem(match) + '.json');
+    document.getElementById('matchJsonBtn').onclick = () => downloadJson({ version: 3, appVersion: APP_VERSION, appName: APP_NAME, roster: rosterForMatch(match), match }, fileStem(match) + '.json');
     const returnLive = document.getElementById('returnLiveBtn');
     if (returnLive) returnLive.onclick = () => navigate(hasOpenSet(match) ? 'live' : 'set-setup');
     document.getElementById('deleteMatchBtn').onclick = () => {
@@ -648,13 +721,15 @@
   function exportExcel(match) {
     if (!window.XLSX) return toast('Modulo Excel non disponibile. Ricarica l’app.');
     const summary = C.matchSummary(match);
-    const players = C.computePlayerStats(match, db.roster);
+    const roster = rosterForMatch(match);
+    const ownTeam = teamName(match);
+    const players = C.computePlayerStats(match, roster);
     const roles = C.computeRoleStats(players.filter((p) => p.ralliesPlayed || p.points || p.errors));
     const teamCodes = C.computeTeamCodes(match);
     const workbook = XLSX.utils.book_new();
 
     const matchRows = [{
-      ID: match.id, Data: match.date, Avversaria: match.opponent, Sede: match.venue,
+       ID: match.id, Data: match.date, Squadra: ownTeam, RosaID: match.rosterId, Avversaria: match.opponent, Sede: match.venue,
       Competizione: match.competition, NumeroPartita: match.matchNumber, Stato: match.status,
       SetLovvey: summary.setsLovvey, SetAvversaria: summary.setsOpponent,
       PuntiLovvey: summary.pointsLovvey, PuntiAvversaria: summary.pointsOpponent,
@@ -668,7 +743,7 @@
       return {
         Set: set.number, P1: set.initial.P1, P2: set.initial.P2, P3: set.initial.P3,
         P4: set.initial.P4, P5: set.initial.P5, P6: set.initial.P6,
-        Libero: set.liberoId ?? '', LiberoAutomatico: set.autoLibero ? 'Sì' : 'No', PrimoServizio: set.firstServe,
+        Libero: set.liberoId ?? '', LiberoAutomatico: set.autoLibero ? 'Sì' : 'No', PrimoServizio: displayTeam(set.firstServe, match),
         PuntiLovvey: state.scoreLovvey, PuntiAvversaria: state.scoreOpponent,
         Rally: state.rallyCount, OraInizio: formatTime(set.startedAt), OraFine: formatTime(set.endedAt),
         Durata: formatDuration(set.durationMs ?? elapsedSince(set.startedAt, set.endedAt)),
@@ -684,9 +759,9 @@
       state.rallyRows.forEach((row) => {
         const out = {
           Set: set.number, Rally: row.rallyNo, PuntiLovvey: row.scoreLovvey, PuntiAvversaria: row.scoreOpponent,
-          Vincitore: row.winner, Codice: row.code || '', Atleta: row.athleteId ?? '',
+          Vincitore: displayTeam(row.winner, match), Codice: row.code || '', Atleta: row.athleteId ?? '',
           Descrizione: row.code ? C.CODE_LABELS[row.code] : '', RotazionePrima: row.rotationBefore,
-          RotazioneDopo: row.rotationAfter, ServizioPrima: row.serverBefore, ServizioDopo: row.serverAfter,
+          RotazioneDopo: row.rotationAfter, ServizioPrima: displayTeam(row.serverBefore, match), ServizioDopo: displayTeam(row.serverAfter, match),
           AtletaServizio: row.positionsBefore?.P1 ?? '', OraPunto: formatTime(row.createdAt),
           TempoSet: formatDuration(row.setElapsedMs), TimestampISO: row.createdAt || '',
           RotazioneEseguita: row.lovveySideOut ? 'Sì' : 'No'
@@ -719,15 +794,15 @@
       ErroriOgni100Rally: r.errorsPer100, SaldoOgni100Rally: r.balancePer100
     }));
     appendSheet(workbook, roleRows, 'Statistiche_Ruoli');
-    appendSheet(workbook, db.roster.map((p) => ({ Numero: p.number, Nome: p.name, Ruolo: p.role, Attiva: p.active ? 'Sì' : 'No' })), 'Rosa');
+    appendSheet(workbook, roster.map((p) => ({ Rosa: ownTeam, Numero: p.number, Nome: p.name, Ruolo: p.role, Attiva: p.active ? 'Sì' : 'No' })), 'Rosa');
     appendSheet(workbook, C.ALL_CODES.map((code) => ({
       Codice: code,
       Significato: C.CODE_LABELS[code],
       Categoria: C.TEAM_CODES.includes(code) ? 'Errore avversario / punto squadra' :
-        C.ERROR_CODES.includes(code) ? 'Errore Lovvey' : C.LEGACY_POINT_CODES.includes(code) ? 'Punto storico v1.2' : 'Punto Lovvey'
+         C.ERROR_CODES.includes(code) ? `Errore ${ownTeam}` : C.LEGACY_POINT_CODES.includes(code) ? 'Punto storico v1.2' : `Punto ${ownTeam}`
     })), 'Legenda');
 
-    workbook.Props = { Title: `Lovvey - ${match.opponent}`, Subject: 'Rilevazione rally e statistiche', Author: 'Lovvey Scout', CreatedDate: new Date() };
+    workbook.Props = { Title: `${ownTeam} - ${match.opponent}`, Subject: 'Rilevazione rally e statistiche', Author: APP_NAME, CreatedDate: new Date() };
     XLSX.writeFile(workbook, fileStem(match) + '.xlsx', { compression: true });
     toast('File Excel creato.');
   }
@@ -742,16 +817,69 @@
     XLSX.utils.book_append_sheet(workbook, sheet, name);
   }
 
-  function openRoster() {
-    let draft = C.deepClone(db.roster).sort((a, b) => Number(a.number) - Number(b.number));
+  function openRosterManager() {
+    openModal('Gestione rose', `
+      <p class="muted small" style="margin-top:0">Ogni partita usa una rosa specifica. Puoi aggiungere, rinominare e aggiornare le rose senza cambiare il nome dell’app.</p>
+      <div class="roster-list">
+        ${db.rosters.map((roster) => `
+          <article class="roster-card ${roster.id === db.activeRosterId ? 'selected' : ''}">
+            <div><strong>${escapeHtml(roster.name)}</strong><small>${roster.players.length} atlete · ${roster.players.filter((player) => player.active !== false).length} attive${roster.id === db.activeRosterId ? ' · predefinita' : ''}</small></div>
+            <div class="roster-card-actions">
+              ${roster.id !== db.activeRosterId ? `<button class="btn btn-small btn-ghost" data-default-roster="${escapeAttr(roster.id)}">Predefinita</button>` : ''}
+              <button class="btn btn-small btn-soft" data-edit-roster="${escapeAttr(roster.id)}">Modifica</button>
+              <button class="btn btn-small btn-ghost" data-delete-roster="${escapeAttr(roster.id)}" aria-label="Elimina ${escapeAttr(roster.name)}">×</button>
+            </div>
+          </article>`).join('')}
+      </div>
+      <button class="btn btn-accent btn-block" id="addRoster" type="button" style="margin-top:12px">＋ Aggiungi rosa</button>
+      <div class="modal-actions"><button class="btn btn-primary" data-close>Chiudi</button></div>`);
+
+    modalRoot.querySelectorAll('[data-edit-roster]').forEach((button) => button.onclick = () => openRoster(button.dataset.editRoster));
+    modalRoot.querySelectorAll('[data-default-roster]').forEach((button) => button.onclick = () => {
+      db.activeRosterId = button.dataset.defaultRoster;
+      saveDb();
+      openRosterManager();
+      toast('Rosa predefinita aggiornata.');
+    });
+    modalRoot.querySelectorAll('[data-delete-roster]').forEach((button) => button.onclick = () => deleteRoster(button.dataset.deleteRoster));
+    modalRoot.querySelector('#addRoster').onclick = () => {
+      const name = clean(prompt('Nome della nuova rosa:', ''));
+      if (!name) return;
+      if (db.rosters.some((roster) => roster.name.toLocaleLowerCase('it') === name.toLocaleLowerCase('it'))) return toast('Esiste già una rosa con questo nome.');
+      const roster = { id: C.uid('roster'), name, players: [] };
+      db.rosters.push(roster);
+      db.activeRosterId = roster.id;
+      saveDb();
+      openRoster(roster.id);
+    };
+  }
+
+  function deleteRoster(rosterId) {
+    const roster = rosterById(rosterId);
+    if (!roster) return;
+    if (db.rosters.length === 1) return toast('Deve restare almeno una rosa.');
+    if (db.matches.some((match) => match.rosterId === rosterId)) return toast('La rosa è collegata a partite esistenti e non può essere eliminata.');
+    if (!confirm(`Eliminare la rosa “${roster.name}”?`)) return;
+    db.rosters = db.rosters.filter((item) => item.id !== rosterId);
+    if (db.activeRosterId === rosterId) db.activeRosterId = db.rosters[0].id;
+    saveDb();
+    openRosterManager();
+    toast('Rosa eliminata.');
+  }
+
+  function openRoster(rosterId = db.activeRosterId) {
+    const roster = rosterById(rosterId) || db.rosters[0];
+    if (!roster) return toast('Nessuna rosa disponibile.');
+    let draft = C.deepClone(roster.players).sort((a, b) => Number(a.number) - Number(b.number));
     const body = () => `
-      <p class="muted small" style="margin-top:0">I numeri devono essere univoci. Puoi completare i nomi, cambiare ruolo o aggiungere atlete.</p>
+      <p class="muted small" style="margin-top:0">I numeri devono essere univoci nella rosa. Le partite nuove useranno questa rosa; quelle già terminate conservano la propria fotografia.</p>
       <form id="rosterForm">
+        <label class="field" style="margin-bottom:10px">Nome rosa<input name="rosterName" maxlength="80" required value="${escapeAttr(roster.name)}"></label>
         <div id="rosterRows">${draft.map(rosterRowHtml).join('')}</div>
         <button class="btn btn-soft btn-block" id="addPlayer" type="button" style="margin-top:10px">＋ Aggiungi atleta</button>
-        <div class="modal-actions"><button class="btn btn-ghost" type="button" data-close>Annulla</button><button class="btn btn-primary">Salva rosa</button></div>
+        <div class="modal-actions"><button class="btn btn-ghost" type="button" id="backToRosters">Tutte le rose</button><button class="btn btn-primary">Salva rosa</button></div>
       </form>`;
-    openModal('Rosa Lovvey', body());
+    openModal(`Rosa · ${roster.name}`, body());
 
     const bindRows = () => {
       modalRoot.querySelectorAll('.remove-player').forEach((button) => button.onclick = () => {
@@ -761,6 +889,7 @@
       });
     };
     bindRows();
+    modalRoot.querySelector('#backToRosters').onclick = openRosterManager;
     modalRoot.querySelector('#addPlayer').onclick = () => {
       draft.push({ number: '', name: '', role: 'Altro', active: true });
       modalRoot.querySelector('#rosterRows').innerHTML = draft.map(rosterRowHtml).join('');
@@ -769,6 +898,9 @@
     };
     modalRoot.querySelector('#rosterForm').onsubmit = (event) => {
       event.preventDefault();
+      const rosterName = clean(modalRoot.querySelector('[name=rosterName]').value);
+      if (!rosterName) return toast('Inserisci il nome della rosa.');
+      if (db.rosters.some((item) => item.id !== roster.id && item.name.toLocaleLowerCase('it') === rosterName.toLocaleLowerCase('it'))) return toast('Esiste già una rosa con questo nome.');
       const rows = [...modalRoot.querySelectorAll('.roster-row')].map((row) => ({
         number: Number(row.querySelector('[name=number]').value),
         name: clean(row.querySelector('[name=name]').value),
@@ -777,11 +909,17 @@
       }));
       if (rows.some((p) => !Number.isInteger(p.number) || p.number < 0 || p.number > 999)) return toast('Controlla i numeri di maglia.');
       if (new Set(rows.map((p) => p.number)).size !== rows.length) return toast('Ci sono numeri di maglia duplicati.');
-      db.roster = rows.sort((a, b) => a.number - b.number);
+      roster.name = rosterName;
+      roster.players = rows.sort((a, b) => a.number - b.number);
+      db.activeRosterId = roster.id;
+      db.matches.filter((match) => match.rosterId === roster.id && match.status !== 'Terminata').forEach((match) => {
+        match.rosterName = roster.name;
+        match.rosterSnapshot = C.deepClone(roster.players);
+      });
       saveDb();
       closeModal();
       render();
-      toast('Rosa salvata.');
+      toast(`Rosa ${roster.name} salvata.`);
     };
   }
 
@@ -797,12 +935,12 @@
   function openMenu() {
     openModal(`Menu · v${APP_VERSION}`, `
       <div class="grid">
-        <button class="btn btn-soft btn-block" id="menuRoster">Gestisci rosa</button>
+        <button class="btn btn-soft btn-block" id="menuRoster">Gestisci rose</button>
         <button class="btn btn-ghost btn-block" id="menuBackup">Esporta backup completo</button>
         <button class="btn btn-ghost btn-block" id="menuRestore">Importa backup</button>
         <button class="btn btn-ghost btn-block" id="menuHelp">Guida rapida</button>
       </div>`);
-    modalRoot.querySelector('#menuRoster').onclick = () => { closeModal(); openRoster(); };
+    modalRoot.querySelector('#menuRoster').onclick = openRosterManager;
     modalRoot.querySelector('#menuBackup').onclick = () => { exportBackup(); closeModal(); };
     modalRoot.querySelector('#menuRestore').onclick = () => { closeModal(); importInput.click(); };
     modalRoot.querySelector('#menuHelp').onclick = openHelp;
@@ -811,12 +949,12 @@
   function openHelp() {
     openModal('Guida rapida', `
       <div class="small">
-        <p><strong>1. Prima del set</strong><br>Seleziona P1-P6, il libero e il primo servizio, poi premi “Inizia set” al primo servizio per avviare il cronometro.</p>
-        <p><strong>2. Dopo ogni rally</strong><br>Premi “Punto Lovvey” o “Punto avversaria”. Ora e tempo-set vengono salvati al primo tocco.</p>
-        <p><strong>3. ACE ed EB</strong><br>L’app li attribuisce automaticamente all’atleta in P1 al servizio. EBA registra un errore di battuta avversario senza attribuirlo a Lovvey.</p>
-        <p><strong>4. Libero</strong><br>Con il libero automatico, la centrale serve in P1 e viene sostituita dopo la perdita del servizio; rientra in prima linea. Usa “Cambio giocatrice” solo per cambi reali o correzioni.</p>
-        <p><strong>5. Fine set</strong><br>A 25 punti (15 nel quinto) con due punti di vantaggio, l’app chiede conferma prima di chiudere il cronometro.</p>
-        <p><strong>6. Correzioni</strong><br>“Annulla rally” elimina l’ultimo rally. “Modifica rally” corregge vincitore, codice o atleta.</p>
+        <p><strong>1. Rose</strong><br>Da “Gestisci rose” crea o aggiorna tutte le squadre. Ogni nuova partita resta collegata alla rosa selezionata.</p>
+        <p><strong>2. Prima del set</strong><br>Seleziona P1-P6, il libero e il primo servizio, poi premi “Inizia set” al primo servizio per avviare il cronometro.</p>
+        <p><strong>3. Dopo ogni rally</strong><br>Premi il punto della tua squadra o dell’avversaria. Ora e tempo-set vengono salvati al primo tocco.</p>
+        <p><strong>4. ACE ed EB</strong><br>L’app li attribuisce automaticamente all’atleta in P1 al servizio. EBA registra un errore di battuta avversario senza attribuzione individuale.</p>
+        <p><strong>5. Libero</strong><br>Con il libero automatico, la centrale serve in P1 e viene sostituita dopo la perdita del servizio; rientra in prima linea. Usa “Cambio giocatrice” solo per cambi reali o correzioni.</p>
+        <p><strong>6. Fine set e correzioni</strong><br>A 25 punti (15 nel quinto) con due punti di vantaggio, l’app chiede conferma. “Annulla rally” elimina l’ultimo rally e “Modifica rally” ne corregge vincitore, codice o atleta.</p>
         <p><strong>Codici punto:</strong> AP attacco, ACE servizio diretto, MP muro, EBA errore battuta avversaria.<br><strong>Codici errore:</strong> EA attacco, EB battuta, ED difesa, EM muro, EP palleggio, ER ricezione, I infrazione.</p>
         <p class="muted">I BP delle partite v1.2 restano leggibili come dato storico, ma non sono più inseribili.</p>
       </div>
@@ -847,14 +985,27 @@
     reader.onload = () => {
       try {
         const parsed = JSON.parse(reader.result);
-        if (!parsed || !Array.isArray(parsed.matches) || !Array.isArray(parsed.roster)) throw new Error('Formato non valido');
+        if (!parsed || !Array.isArray(parsed.matches) || (!Array.isArray(parsed.roster) && !Array.isArray(parsed.rosters))) throw new Error('Formato non valido');
         if (!confirm(`Importare il backup con ${parsed.matches.length} partite? L’archivio locale corrente verrà sostituito.`)) return;
-        db = parsed;
+        if (Array.isArray(parsed.rosters)) {
+          db = normalizeDb(parsed);
+        } else {
+          const legacyRoster = { id: 'roster-lovvey-white', name: CONFIG.defaultTeamName || 'Lovvey White', players: C.deepClone(parsed.roster) };
+          parsed.rosters = [legacyRoster, { id: 'roster-prima-divisione', name: 'Prima Divisione', players: [] }];
+          parsed.activeRosterId = legacyRoster.id;
+          parsed.matches.forEach((match) => {
+            match.rosterId = legacyRoster.id;
+            match.rosterName = legacyRoster.name;
+            match.rosterSnapshot = C.deepClone(legacyRoster.players);
+          });
+          delete parsed.roster;
+          db = normalizeDb(parsed);
+        }
         db.activeMatchId = null;
         saveDb();
         navigate('home');
         toast('Backup importato.');
-      } catch (_) { toast('Il file non è un backup Lovvey valido.'); }
+      } catch (_) { toast(`Il file non è un backup ${APP_NAME} valido.`); }
     };
     reader.readAsText(file);
   }
@@ -888,12 +1039,30 @@
     return !!match?.sets?.some((set) => !set.closed);
   }
 
-  function activeRoster() {
-    return db.roster.filter((player) => player.active !== false).sort((a, b) => Number(a.number) - Number(b.number));
+  function rosterById(rosterId) {
+    return db.rosters.find((roster) => roster.id === rosterId) || null;
   }
 
-  function playerByNumber(number) {
-    return db.roster.find((player) => Number(player.number) === Number(number)) || null;
+  function rosterForMatch(match) {
+    if (match && Array.isArray(match.rosterSnapshot)) return match.rosterSnapshot;
+    return rosterById(match?.rosterId || db.activeRosterId)?.players || [];
+  }
+
+  function activeRoster(match = activeMatch()) {
+    return rosterForMatch(match).filter((player) => player.active !== false).sort((a, b) => Number(a.number) - Number(b.number));
+  }
+
+  function playerByNumber(number, match = activeMatch()) {
+    return rosterForMatch(match).find((player) => Number(player.number) === Number(number)) || null;
+  }
+
+  function teamName(match) {
+    if (!match) return rosterById(db.activeRosterId)?.name || CONFIG.defaultTeamName || 'Lovvey';
+    return match.rosterName || rosterById(match.rosterId)?.name || CONFIG.defaultTeamName || 'Lovvey';
+  }
+
+  function displayTeam(value, match) {
+    return value === 'Lovvey' ? teamName(match) : (match?.opponent || 'Avversaria');
   }
 
   function playerOption(player) {
@@ -910,7 +1079,7 @@
   }
 
   function fileStem(match) {
-    return `Lovvey_${match.opponent || 'Partita'}_${match.date || todayLocal()}`.replace(/[^a-zA-Z0-9À-ÿ_-]+/g, '_').replace(/_+/g, '_').slice(0, 100);
+    return `${teamName(match)}_${match.opponent || 'Partita'}_${match.date || todayLocal()}`.replace(/[^a-zA-Z0-9À-ÿ_-]+/g, '_').replace(/_+/g, '_').slice(0, 100);
   }
 
   function todayLocal() {
